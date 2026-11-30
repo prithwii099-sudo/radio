@@ -1,0 +1,6 @@
+{
+  "name": "Rain Radio",
+  "description": "A Dhaka monsoon-mood soundscape radio generating live browser weather audio and matching poetry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
