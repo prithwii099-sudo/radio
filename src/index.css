@@ -2,13 +2,15 @@
 
 @theme {
   --color-cobalt: #2236E8;
+  --color-cobalt-deep: #0E1A80;
   --color-cream: #F5F0E6;
-  --color-orange: #EE6A2C;
-  --color-white: #FFFFFF;
+  --color-amber: #EE6A2C;
+  --color-paper: #FFFFFF;
 
   --font-display: "Bodoni Moda", Georgia, serif;
   --font-serif: "Instrument Serif", Georgia, serif;
   --font-sans: "Instrument Serif", Georgia, serif;
+  --font-bengali: "Noto Serif Bengali", Georgia, serif;
   --font-script: "Pinyon Script", cursive;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
@@ -32,80 +34,104 @@
   }
 }
 
-.sparkle-four-point {
-  clip-path: polygon(
-    50% 0%,
-    60% 40%,
-    100% 50%,
-    60% 60%,
-    50% 100%,
-    40% 60%,
-    0% 50%,
-    40% 40%
-  );
+/* Tactile mixing-desk console fader (44px+ hit target) */
+input[type="range"].desk-fader {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: 44px;
+  padding: 0;
 }
 
-@keyframes sparkleBreath {
-  0%, 100% {
-    transform: scale(1) rotate(0deg);
-    opacity: 0.72;
-  }
-  50% {
-    transform: scale(1.16) rotate(8deg);
-    opacity: 1;
-  }
+input[type="range"].desk-fader::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(14, 26, 128, 0.22);
 }
 
-.animate-sparkle {
-  animation: sparkleBreath 6.5s ease-in-out infinite;
-  will-change: transform, opacity;
+input[type="range"].desk-fader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 36px;
+  margin-top: -16px;
+  border-radius: 6px;
+  background: #2236E8;
+  border: 2px solid #F5F0E6;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.35),
+    0 3px 10px rgba(14, 26, 128, 0.35);
+  transition: transform 150ms ease, background-color 150ms ease;
 }
 
-/* Cream-panel range slider */
+input[type="range"].desk-fader:hover::-webkit-slider-thumb,
+input[type="range"].desk-fader:focus-visible::-webkit-slider-thumb {
+  background: #EE6A2C;
+  transform: scale(1.06);
+}
+
+input[type="range"].desk-fader::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(14, 26, 128, 0.22);
+}
+
+input[type="range"].desk-fader::-moz-range-thumb {
+  width: 24px;
+  height: 36px;
+  border-radius: 6px;
+  background: #2236E8;
+  border: 2px solid #F5F0E6;
+  box-shadow: 0 3px 10px rgba(14, 26, 128, 0.35);
+}
+
+/* Compact master volume slider */
 input[type="range"].editorial-slider {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
+  height: 44px;
 }
 
 input[type="range"].editorial-slider::-webkit-slider-runnable-track {
-  height: 2px;
+  height: 3px;
   border-radius: 9999px;
-  background: rgba(34, 54, 232, 0.25);
+  background: rgba(14, 26, 128, 0.24);
 }
 
 input[type="range"].editorial-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -6px;
+  width: 18px;
+  height: 18px;
+  margin-top: -7.5px;
   border-radius: 9999px;
   background: #EE6A2C;
   border: 2px solid #FFFFFF;
-  box-shadow: 0 1px 4px rgba(34, 54, 232, 0.35);
+  box-shadow: 0 2px 6px rgba(14, 26, 128, 0.32);
   transition: transform 150ms ease;
 }
 
 input[type="range"].editorial-slider:hover::-webkit-slider-thumb,
 input[type="range"].editorial-slider:focus-visible::-webkit-slider-thumb {
-  transform: scale(1.18);
+  transform: scale(1.16);
 }
 
 input[type="range"].editorial-slider::-moz-range-track {
-  height: 2px;
+  height: 3px;
   border-radius: 9999px;
-  background: rgba(34, 54, 232, 0.25);
+  background: rgba(14, 26, 128, 0.24);
 }
 
 input[type="range"].editorial-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   border-radius: 9999px;
   background: #EE6A2C;
   border: 2px solid #FFFFFF;
-  box-shadow: 0 1px 4px rgba(34, 54, 232, 0.35);
+  box-shadow: 0 2px 6px rgba(14, 26, 128, 0.32);
 }
 
 @keyframes cobaltWipeIn {
@@ -134,10 +160,23 @@ input[type="range"].editorial-slider::-moz-range-thumb {
   animation: cobaltWipeOut 300ms cubic-bezier(0.76, 0, 0.24, 1) forwards;
 }
 
+@keyframes poemFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.animate-poem-fade {
+  animation: poemFadeIn 550ms ease-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-sparkle,
   .animate-cobalt-wipe-in,
-  .animate-cobalt-wipe-out {
+  .animate-cobalt-wipe-out,
+  .animate-poem-fade {
     animation: none !important;
   }
 }

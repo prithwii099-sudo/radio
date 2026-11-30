@@ -7,6 +7,7 @@ import {
   DEFAULT_MIXER_LEVELS,
   LISTEN_MOOD_PRESETS,
   MIXER_LAYERS,
+  MOODS,
   getListenPresetById,
 } from '../data/moods';
 import { parseAiffPcm } from './aiffDecoder';
@@ -27,6 +28,24 @@ import {
   pickRickshawVolumeMultiplier,
   sliderPercentToLogGain,
 } from './presets';
+import { decodeMixHash, encodeMixHash } from './mixStorage';
+import { classifyDhakaWeather } from '../weather/dhakaWeather';
+import {
+  POSTER_HEIGHT,
+  POSTER_WIDTH,
+  buildPosterBars,
+  buildPosterHeadline,
+  computeCoverCrop,
+} from '../poster/mixPoster';
+import {
+  computeStudyTick,
+  getDurationsForMode,
+  pauseStudyRuntime,
+  resumeStudyRuntime,
+  startStudyFocus,
+  type StudySettings,
+} from '../study/studyTimer';
+
 
 test('mixer defaults match exact five layers and specified percentages', () => {
   assert.deepEqual(
@@ -132,3 +151,120 @@ test('parseAiffPcm decodes the uploaded .aiff rickshaw file and RMS/offset helpe
   const hotTrim = computeRmsTrimGain([new Float32Array(1000).fill(0.16)], 0.08, 4.5);
   assert.ok(Math.abs(hotTrim - 0.5) < 0.01);
 });
+
+
+test('encodeMixHash and decodeMixHash roundtrip custom slider mixes cleanly', () => {
+  const sample = {
+    levels: {
+      seamlessRain: 72,
+      tinRoof: 44,
+      nightDownpour: 15,
+      metalRoof: 88,
+      rickshawBell: 63,
+    },
+    masterVolumePercent: 91,
+    preset: 'custom' as const,
+  };
+
+  const hash = encodeMixHash(sample);
+  assert.equal(hash, '#mix=72.44.15.88.63.91.custom');
+
+  const decoded = decodeMixHash(hash);
+  assert.deepEqual(decoded, sample);
+  assert.equal(decodeMixHash(''), null);
+  assert.equal(decodeMixHash('#mix=bad.data'), null);
+});
+
+test('classifyDhakaWeather maps rainy, storm, and clear WMO codes accurately', () => {
+  const storm = classifyDhakaWeather(95, 6.2, 27.4);
+  assert.equal(storm.isRaining, true);
+  assert.equal(storm.matchedMood, 'lonely');
+  assert.equal(storm.temperatureC, 27);
+
+  const drizzle = classifyDhakaWeather(53, 0.8, 29.1);
+  assert.equal(drizzle.isRaining, true);
+  assert.equal(drizzle.matchedMood, 'nostalgic');
+
+  const dry = classifyDhakaWeather(1, 0, 32.6);
+  assert.equal(dry.isRaining, false);
+  assert.equal(dry.matchedMood, 'hopeful');
+});
+
+test('all three moods include Rabindranath Tagore Bengali verse, own-words English meaning, and Bangla Wikisource link', () => {
+  assert.equal(MOODS.length, 3);
+  for (const mood of MOODS) {
+    assert.equal(mood.poem.poet, 'Rabindranath Tagore');
+    assert.ok(mood.poem.lines.length >= 2);
+    assert.ok(mood.poem.title.length > 0);
+    assert.ok(mood.poem.meaning.length > 10);
+    assert.ok(mood.poem.sourceUrl.startsWith('https://bn.wikisource.org/wiki/'));
+  }
+});
+
+test('mixPoster pure helpers compute 1080x1350 dimensions, bars, headlines, and cover crop math accurately', () => {
+  assert.equal(POSTER_WIDTH, 1080);
+  assert.equal(POSTER_HEIGHT, 1350);
+
+  const bars = buildPosterBars({
+    seamlessRain: 75,
+    tinRoof: 40,
+    nightDownpour: 20,
+    metalRoof: 105,
+    rickshawBell: -5,
+  });
+  assert.equal(bars.length, 5);
+  assert.equal(bars[0].label, 'Seamless rain');
+  assert.equal(bars[0].fillRatio, 0.75);
+  assert.equal(bars[3].percent, 100);
+  assert.equal(bars[4].percent, 0);
+  assert.equal(bars[4].accent, true);
+
+  const customHead = buildPosterHeadline('lonely', 'custom');
+  assert.equal(customHead.badge, 'Custom mix');
+  assert.ok(customHead.trackTitle.includes('Midnight behind shut louvers'));
+
+  const crop = computeCoverCrop(1600, 900, 1080, 1350, 1, 0.5);
+  assert.ok(crop.sw < 1600 && crop.sh === 900);
+  assert.ok(Math.abs(crop.sw / crop.sh - 1080 / 1350) < 0.001);
+});
+
+test('studyTimer uses timestamps for background-safe focus/break transitions and pause/resume', () => {
+  const settings: StudySettings = {
+    enabled: true,
+    mode: '25/5',
+    focusMinutes: 25,
+    breakMinutes: 5,
+  };
+  assert.deepEqual(getDurationsForMode(settings), { focusMinutes: 25, breakMinutes: 5 });
+
+  const t0 = 1_000_000;
+  let runtime = startStudyFocus(settings, t0);
+
+  // Midway through focus (12.5 min elapsed)
+  const midTick = computeStudyTick(runtime, settings, t0 + 12.5 * 60 * 1000);
+  assert.equal(midTick.nextRuntime.phase, 'focus');
+  assert.equal(midTick.transitionedTo, null);
+  assert.ok(Math.abs(midTick.progress - 0.5) < 0.001);
+
+  // Background jump past 25 min -> switches cleanly to break with 3 min left
+  const breakTick = computeStudyTick(runtime, settings, t0 + 27 * 60 * 1000);
+  assert.equal(breakTick.nextRuntime.phase, 'break');
+  assert.equal(breakTick.transitionedTo, 'break');
+  assert.equal(breakTick.remainingMs, 3 * 60 * 1000);
+
+  // Jump past break end (30 min) -> returns cleanly to focus
+  const nextFocusTick = computeStudyTick(breakTick.nextRuntime, settings, t0 + 31 * 60 * 1000);
+  assert.equal(nextFocusTick.nextRuntime.phase, 'focus');
+  assert.equal(nextFocusTick.transitionedTo, 'focus');
+  assert.equal(nextFocusTick.remainingMs, 24 * 60 * 1000);
+
+  // Pause & resume preserve exact remaining milliseconds
+  const paused = pauseStudyRuntime(runtime, t0 + 5 * 60 * 1000);
+  assert.equal(paused.pausedRemainingMs, 20 * 60 * 1000);
+  const resumed = resumeStudyRuntime(paused, t0 + 10 * 60 * 1000);
+  assert.equal(resumed.phaseEndAtMs, t0 + 30 * 60 * 1000);
+});
+
+
+
+

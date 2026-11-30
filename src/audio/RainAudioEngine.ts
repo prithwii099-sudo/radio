@@ -73,9 +73,12 @@ const FADE_OUT_CURVE = buildEqualPowerFadeOutCurve();
  */
 export class RainAudioEngine {
   private ctx: AudioContext | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private lowpassFilter: BiquadFilterNode | null = null;
   private highShelfFilter: BiquadFilterNode | null = null;
+  private energyScratch: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(256));
 
   private loopTracks: Partial<Record<RainLoopId, LoopDeckState>> = {};
   private rickshawClips: DecodedClip[] = [];
@@ -84,8 +87,12 @@ export class RainAudioEngine {
   private activeOneShotGains = new Set<GainNode>();
 
   private loadingPromise: Promise<void> | null = null;
+  private assetsLoaded = false;
   private abortController: AbortController | null = null;
   private warnedKeys = new Set<string>();
+
+  private loadingListeners = new Set<(loading: boolean) => void>();
+  private rickshawListeners = new Set<(durationMs: number) => void>();
 
   private lookaheadTimer: number | null = null;
   private rickshawTimer: number | null = null;
@@ -109,14 +116,22 @@ export class RainAudioEngine {
     this.ctx = ctx;
     const now = ctx.currentTime;
 
-    // Gentle compressor so stacked layers never clip
+    // Gentle compressor + post-compressor AnalyserNode for live UI waveform & rain reactivity
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.setValueAtTime(-8, now);
     compressor.knee.setValueAtTime(14, now);
     compressor.ratio.setValueAtTime(4, now);
     compressor.attack.setValueAtTime(0.008, now);
     compressor.release.setValueAtTime(0.25, now);
-    compressor.connect(ctx.destination);
+    this.compressor = compressor;
+
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 256;
+    this.analyser.smoothingTimeConstant = 0.82;
+    this.energyScratch = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
+
+    compressor.connect(this.analyser);
+    this.analyser.connect(ctx.destination);
 
     this.masterGain = ctx.createGain();
     this.masterGain.gain.setValueAtTime(0, now);
@@ -290,70 +305,82 @@ export class RainAudioEngine {
     return null;
   }
 
+  private emitLoading(loading: boolean): void {
+    for (const cb of this.loadingListeners) cb(loading);
+  }
+
   private async loadRealAudioAssets(ctx: AudioContext): Promise<void> {
     if (this.loadingPromise) return this.loadingPromise;
 
     this.abortController = new AbortController();
     const signal = this.abortController.signal;
+    this.emitLoading(true);
 
     this.loadingPromise = (async () => {
-      // Check server manifest so absent optional files emit clean console.warn without HTTP 404 errors
-      let manifestLayers: Record<string, string[]> | null = null;
-      let manifestMissing: Record<string, string[]> | null = null;
-
       try {
-        const mRes = await fetch('/api/audio-manifest', { signal });
-        if (mRes.ok && (mRes.headers.get('content-type') ?? '').includes('application/json')) {
-          const data = (await mRes.json()) as {
-            layers?: Record<string, string[]>;
-            missing?: Record<string, string[]>;
-          };
-          manifestLayers = data.layers ?? null;
-          manifestMissing = data.missing ?? null;
+        // Check server manifest so absent optional files emit clean console.warn without HTTP 404 errors
+        let manifestLayers: Record<string, string[]> | null = null;
+        let manifestMissing: Record<string, string[]> | null = null;
+
+        try {
+          const mRes = await fetch('/api/audio-manifest', { signal });
+          if (mRes.ok && (mRes.headers.get('content-type') ?? '').includes('application/json')) {
+            const data = (await mRes.json()) as {
+              layers?: Record<string, string[]>;
+              missing?: Record<string, string[]>;
+            };
+            manifestLayers = data.layers ?? null;
+            manifestMissing = data.missing ?? null;
+          }
+        } catch {
+          // Static-host fallback: probe configured layer URLs directly
         }
-      } catch {
-        // Static-host fallback: probe configured layer URLs directly
-      }
 
-      if (signal.aborted || this.ctx !== ctx) return;
+        if (signal.aborted || this.ctx !== ctx) return;
 
-      if (manifestMissing) {
-        for (const [layerId, missingUrls] of Object.entries(manifestMissing)) {
-          for (const url of missingUrls) {
-            this.warnMissingOnce(
-              `${layerId}:${url}`,
-              `[RainRadio] Optional audio file missing for "${layerId}": ${url}`
-            );
+        if (manifestMissing) {
+          for (const [layerId, missingUrls] of Object.entries(manifestMissing)) {
+            for (const url of missingUrls) {
+              this.warnMissingOnce(
+                `${layerId}:${url}`,
+                `[RainRadio] Optional audio file missing for "${layerId}": ${url}`
+              );
+            }
           }
         }
-      }
 
-      const loadJobs = MIXER_LAYERS.map(async (layer) => {
-        const urlsToLoad = manifestLayers ? (manifestLayers[layer.id] ?? []) : layer.urls;
-        if (urlsToLoad.length === 0) return;
+        const loadJobs = MIXER_LAYERS.map(async (layer) => {
+          const urlsToLoad = manifestLayers ? (manifestLayers[layer.id] ?? []) : layer.urls;
+          if (urlsToLoad.length === 0) return;
 
-        for (const url of urlsToLoad) {
-          const clip = await this.fetchAndDecodeClip(ctx, layer.id, url, signal);
-          if (!clip || signal.aborted || this.ctx !== ctx) continue;
+          for (const url of urlsToLoad) {
+            const clip = await this.fetchAndDecodeClip(ctx, layer.id, url, signal);
+            if (!clip || signal.aborted || this.ctx !== ctx) continue;
 
-          if (layer.kind === 'oneshot') {
-            this.rickshawClips.push(clip);
-            if (this.isPlaying && this.levels.rickshawBell > 0 && this.rickshawTimer === null) {
-              this.scheduleNextRickshaw(ctx, true);
-            }
-          } else {
-            const track = this.loopTracks[layer.id as RainLoopId];
-            if (track) {
-              track.clips.push(clip);
-              if (this.isPlaying) {
-                this.pumpLoopTrack(ctx, track);
+            if (layer.kind === 'oneshot') {
+              this.rickshawClips.push(clip);
+              if (this.isPlaying && this.levels.rickshawBell > 0 && this.rickshawTimer === null) {
+                this.scheduleNextRickshaw(ctx, true);
+              }
+            } else {
+              const track = this.loopTracks[layer.id as RainLoopId];
+              if (track) {
+                track.clips.push(clip);
+                if (this.isPlaying) {
+                  this.pumpLoopTrack(ctx, track);
+                }
               }
             }
           }
-        }
-      });
+        });
 
-      await Promise.all(loadJobs);
+        await Promise.all(loadJobs);
+        if (!signal.aborted && this.ctx === ctx) {
+          this.assetsLoaded = true;
+        }
+      } finally {
+        this.emitLoading(false);
+      }
     })();
 
     return this.loadingPromise;
@@ -546,6 +573,9 @@ export class RainAudioEngine {
 
     src.start(now, startOffset, excerptDur);
     src.stop(now + realDuration + 0.05);
+
+    const flashMs = Math.round(sweep.durationSeconds * 1000);
+    for (const cb of this.rickshawListeners) cb(flashMs);
   }
 
   private unlockMobileAudio(ctx: AudioContext): void {
@@ -725,8 +755,153 @@ export class RainAudioEngine {
     }
   }
 
+  public onLoadingChange(cb: (loading: boolean) => void): () => void {
+    this.loadingListeners.add(cb);
+    cb(!this.assetsLoaded && this.loadingPromise !== null);
+    return () => {
+      this.loadingListeners.delete(cb);
+    };
+  }
+
+  public onRickshawPass(cb: (durationMs: number) => void): () => void {
+    this.rickshawListeners.add(cb);
+    return () => {
+      this.rickshawListeners.delete(cb);
+    };
+  }
+
+  public getTimeDomainData(target: Uint8Array<ArrayBuffer>): boolean {
+    if (!this.analyser || !this.isPlaying) return false;
+    this.analyser.getByteTimeDomainData(target);
+    return true;
+  }
+
+  public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
+    if (!this.analyser || !this.isPlaying) return false;
+    this.analyser.getByteFrequencyData(target);
+    return true;
+  }
+
+  /**
+   * Computes normalized live RMS energy [0..1] from AnalyserNode for rain reactivity.
+   */
+  public getAudioEnergy(): number {
+    if (!this.analyser || !this.isPlaying) return 0;
+    this.analyser.getByteTimeDomainData(this.energyScratch);
+    let sumSq = 0;
+    for (let i = 0; i < this.energyScratch.length; i++) {
+      const centered = (this.energyScratch[i] - 128) / 128;
+      sumSq += centered * centered;
+    }
+    const rms = Math.sqrt(sumSq / this.energyScratch.length);
+    return Math.min(1, Math.max(0, rms * 4.5));
+  }
+
+  public fadeOutForSleepTimer(fadeSeconds = 4.0): void {
+    if (!this.isPlaying) return;
+    if (!this.ctx || !this.masterGain) {
+      this.pause();
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const dur = Math.max(0.5, fadeSeconds);
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+    this.masterGain.gain.linearRampToValueAtTime(0, now + dur);
+
+    if (this.stopCleanupTimer !== null) {
+      window.clearTimeout(this.stopCleanupTimer);
+    }
+    this.isPlaying = false;
+    if (this.rickshawTimer !== null) {
+      window.clearTimeout(this.rickshawTimer);
+      this.rickshawTimer = null;
+    }
+    this.stopCleanupTimer = window.setTimeout(() => {
+      if (!this.isPlaying && this.ctx) {
+        this.stopActiveLoopSources();
+        if (this.ctx.state === 'running') {
+          void this.ctx.suspend().catch(() => undefined);
+        }
+      }
+    }, Math.round(dur * 1000) + 80);
+  }
+
+  /**
+   * Study break fade: ramps rain smoothly down to quiet over 5s while keeping loops intact
+   * so returning to focus fades back seamlessly.
+   */
+  public fadeToQuietForBreak(fadeSeconds = 5.0): void {
+    if (!this.ctx || !this.masterGain || !this.isPlaying) return;
+    const now = this.ctx.currentTime;
+    const dur = Math.max(0.5, fadeSeconds);
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+    this.masterGain.gain.linearRampToValueAtTime(0, now + dur);
+
+    if (this.rickshawTimer !== null) {
+      window.clearTimeout(this.rickshawTimer);
+      this.rickshawTimer = null;
+    }
+  }
+
+  /**
+   * Study focus resume: fades rain gently back up from quiet break to active master volume.
+   */
+  public fadeBackFromBreak(fadeSeconds = 3.5): void {
+    if (!this.ctx || !this.masterGain || !this.isPlaying) return;
+    const now = this.ctx.currentTime;
+    const dur = Math.max(0.5, fadeSeconds);
+    const target = sliderPercentToLogGain(this.masterVolumePercent);
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+    this.masterGain.gain.linearRampToValueAtTime(target, now + dur);
+
+    if (this.levels.rickshawBell > 0 && this.rickshawClips.length > 0 && this.rickshawTimer === null) {
+      this.scheduleNextRickshaw(this.ctx, true);
+    }
+  }
+
+  /**
+   * Softly plays a real recorded rickshaw bell chime to mark Study focus/break transitions.
+   */
+  public playTransitionBell(): void {
+    if (!this.ctx || !this.compressor || this.rickshawClips.length === 0) return;
+    const ctx = this.ctx;
+    const clip = this.rickshawClips[0];
+    const clipDur = clip.buffer.duration;
+    const excerptDur = Math.min(clipDur, 3.2);
+    const startOffset = Math.min(Math.max(0, clipDur - excerptDur), clipDur * 0.25);
+
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = clip.buffer;
+
+    const bellEnv = ctx.createGain();
+    const peak = Math.min(0.42, clip.trimGain * 0.45);
+    bellEnv.gain.setValueAtTime(0, now);
+    bellEnv.gain.linearRampToValueAtTime(peak, now + 0.35);
+    bellEnv.gain.setValueAtTime(peak, Math.max(now + 0.35, now + excerptDur - 1.1));
+    bellEnv.gain.linearRampToValueAtTime(0, now + excerptDur);
+
+    src.connect(bellEnv);
+    bellEnv.connect(this.compressor);
+
+    this.activeOneShots.add(src);
+    this.activeOneShotGains.add(bellEnv);
+    src.onended = () => {
+      this.activeOneShots.delete(src);
+      this.activeOneShotGains.delete(bellEnv);
+    };
+
+    src.start(now, startOffset, excerptDur);
+    src.stop(now + excerptDur + 0.05);
+  }
+
   public dispose(): void {
     this.isPlaying = false;
+    this.loadingListeners.clear();
+    this.rickshawListeners.clear();
     if (this.stopCleanupTimer !== null) {
       window.clearTimeout(this.stopCleanupTimer);
       this.stopCleanupTimer = null;

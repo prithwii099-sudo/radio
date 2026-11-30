@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react';
 interface RainCanvasProps {
   density: number;
   speedMultiplier: number;
+  tuningIntensity: number;
+  getAudioEnergy: () => number;
 }
 
 interface Drop {
@@ -15,15 +17,40 @@ interface Drop {
   depth: number;
 }
 
-export function RainCanvas({ density, speedMultiplier }: RainCanvasProps) {
+interface CursorRipple {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+export function RainCanvas({
+  density,
+  speedMultiplier,
+  tuningIntensity,
+  getAudioEnergy,
+}: RainCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const targetDensityRef = useRef(density);
   const targetSpeedRef = useRef(speedMultiplier);
+  const targetTuningRef = useRef(tuningIntensity);
+  const getAudioEnergyRef = useRef(getAudioEnergy);
 
   useEffect(() => {
     targetDensityRef.current = density;
     targetSpeedRef.current = speedMultiplier;
   }, [density, speedMultiplier]);
+
+  useEffect(() => {
+    targetTuningRef.current = tuningIntensity;
+  }, [tuningIntensity]);
+
+  useEffect(() => {
+    getAudioEnergyRef.current = getAudioEnergy;
+  }, [getAudioEnergy]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -38,15 +65,22 @@ export function RainCanvas({ density, speedMultiplier }: RainCanvasProps) {
     let rafId: number | null = null;
     let width = 0;
     let height = 0;
-    const maxDrops = 160;
+    const maxDrops = 175;
     let drops: Drop[] = [];
+    const ripples: CursorRipple[] = [];
 
     let currentDensity = targetDensityRef.current;
     let currentSpeed = targetSpeedRef.current;
+    let currentTuning = targetTuningRef.current;
+    let smoothEnergy = 0;
+
     let targetMouseX = 0;
     let targetMouseY = 0;
     let smoothMouseX = 0;
     let smoothMouseY = 0;
+    let lastPointerX = -999;
+    let lastPointerY = -999;
+    let lastSpawnAt = 0;
 
     const buildDrops = () => {
       drops = Array.from({ length: maxDrops }, () => {
@@ -56,8 +90,8 @@ export function RainCanvas({ density, speedMultiplier }: RainCanvasProps) {
           y: Math.random() * height,
           len: (14 + Math.random() * 30) * depth,
           speed: (5 + Math.random() * 6.5) * depth,
-          opacity: (0.08 + Math.random() * 0.24) * depth,
-          width: depth > 0.9 ? 1.2 : 0.75,
+          opacity: (0.1 + Math.random() * 0.24) * depth,
+          width: depth > 0.9 ? 1.25 : 0.8,
           depth,
         };
       });
@@ -78,8 +112,40 @@ export function RainCanvas({ density, speedMultiplier }: RainCanvasProps) {
 
     const handlePointerMove = (e: PointerEvent) => {
       if (width <= 0 || height <= 0) return;
-      targetMouseX = (e.clientX / width - 0.5) * 2;
-      targetMouseY = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+      const rect = canvas.getBoundingClientRect();
+      const localX = e.clientX - rect.left;
+      const localY = e.clientY - rect.top;
+
+      targetMouseX = (localX / width - 0.5) * 2;
+      targetMouseY = (localY / Math.max(1, rect.height) - 0.5) * 2;
+
+      const now = performance.now();
+      const dx = localX - lastPointerX;
+      const dy = localY - lastPointerY;
+      const dist = Math.hypot(dx, dy);
+
+      if (
+        localX >= 0 &&
+        localX <= width &&
+        localY >= 0 &&
+        localY <= height &&
+        dist > 14 &&
+        now - lastSpawnAt > 24 &&
+        ripples.length < 34
+      ) {
+        lastSpawnAt = now;
+        lastPointerX = localX;
+        lastPointerY = localY;
+        ripples.push({
+          x: localX + (Math.random() - 0.5) * 14,
+          y: localY + (Math.random() - 0.5) * 10,
+          vx: Math.max(-2.2, Math.min(2.2, dx * 0.04)) - 0.5,
+          vy: 1.8 + Math.random() * 2.2,
+          radius: 1.5,
+          life: 0,
+          maxLife: 24 + Math.random() * 14,
+        });
+      }
     };
 
     let lastTime = performance.now();
@@ -93,10 +159,13 @@ export function RainCanvas({ density, speedMultiplier }: RainCanvasProps) {
       const dt = Math.min(34, now - lastTime) / 16.667;
       lastTime = now;
 
-      // Smooth 1.5s-feel interpolation for rain intensity & speed on mood crossfade
-      const lerpFactor = Math.min(1, 0.028 * dt);
+      const audioEnergy = getAudioEnergyRef.current();
+      smoothEnergy += (audioEnergy - smoothEnergy) * 0.14;
+
+      const lerpFactor = Math.min(1, 0.032 * dt);
       currentDensity += (targetDensityRef.current - currentDensity) * lerpFactor;
       currentSpeed += (targetSpeedRef.current - currentSpeed) * lerpFactor;
+      currentTuning += (targetTuningRef.current - currentTuning) * Math.min(1, 0.08 * dt);
 
       smoothMouseX += (targetMouseX - smoothMouseX) * 0.06;
       smoothMouseY += (targetMouseY - smoothMouseY) * 0.06;
@@ -104,12 +173,18 @@ export function RainCanvas({ density, speedMultiplier }: RainCanvasProps) {
       ctx.clearRect(0, 0, width, height);
       ctx.lineCap = 'round';
 
-      const activeCount = Math.max(24, Math.floor(maxDrops * Math.min(1, Math.max(0.2, currentDensity))));
+      const effectiveDensity = Math.min(
+        1,
+        Math.max(0.18, currentDensity * currentTuning + smoothEnergy * 0.28)
+      );
+      const effectiveSpeed = currentSpeed * (0.65 + 0.35 * currentTuning + smoothEnergy * 0.32);
+      const activeCount = Math.max(18, Math.floor(maxDrops * effectiveDensity));
       const baseSlope = -0.17 + smoothMouseX * 0.06;
+      const energyAlphaBoost = 0.55 + 0.45 * currentTuning + smoothEnergy * 0.25;
 
       for (let i = 0; i < activeCount; i++) {
         const d = drops[i];
-        const moveStep = d.speed * currentSpeed * dt;
+        const moveStep = d.speed * effectiveSpeed * dt;
         d.y += moveStep;
         d.x += moveStep * baseSlope;
 
@@ -126,11 +201,38 @@ export function RainCanvas({ density, speedMultiplier }: RainCanvasProps) {
         const drawX = d.x + parallaxX;
         const drawY = d.y + parallaxY;
 
-        ctx.strokeStyle = `rgba(245, 240, 230, ${d.opacity})`;
+        ctx.strokeStyle = `rgba(245, 240, 230, ${Math.min(0.45, d.opacity * energyAlphaBoost)})`;
         ctx.lineWidth = d.width;
         ctx.beginPath();
         ctx.moveTo(drawX, drawY);
         ctx.lineTo(drawX + d.len * baseSlope, drawY + d.len);
+        ctx.stroke();
+      }
+
+      // Cursor movement streaks & ripples over title and radio
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const r = ripples[i];
+        r.life += dt;
+        if (r.life >= r.maxLife) {
+          ripples.splice(i, 1);
+          continue;
+        }
+        const progress = r.life / r.maxLife;
+        const alpha = (1 - progress) * 0.35;
+        r.x += r.vx * dt;
+        r.y += r.vy * dt;
+        r.radius += 0.45 * dt;
+
+        ctx.strokeStyle = `rgba(245, 240, 230, ${alpha})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(r.x, r.y);
+        ctx.lineTo(r.x + r.vx * 3.5, r.y + r.vy * 4.2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(238, 106, 44, ${alpha * 0.65})`;
         ctx.stroke();
       }
 
@@ -187,7 +289,7 @@ export function RainCanvas({ density, speedMultiplier }: RainCanvasProps) {
       ref={canvasRef}
       data-testid="hero-rain-canvas"
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 h-full w-full z-10"
+      className="pointer-events-none absolute inset-0 h-full w-full z-25"
     />
   );
 }
