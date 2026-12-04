@@ -149,9 +149,10 @@ export function RainCanvas({
     };
 
     let lastTime = performance.now();
+    let isVisible = true;
 
     const frame = (now: number) => {
-      if (document.hidden || motionQuery.matches) {
+      if (document.hidden || motionQuery.matches || !isVisible) {
         rafId = null;
         return;
       }
@@ -182,6 +183,12 @@ export function RainCanvas({
       const baseSlope = -0.17 + smoothMouseX * 0.06;
       const energyAlphaBoost = 0.55 + 0.45 * currentTuning + smoothEnergy * 0.25;
 
+      // Batch droplets into 2 depth passes instead of 175 per-drop stroke() allocations
+      const nearIndices: number[] = [];
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = `rgba(245, 240, 230, ${Math.min(0.32, 0.2 * energyAlphaBoost).toFixed(2)})`;
+      ctx.beginPath();
+
       for (let i = 0; i < activeCount; i++) {
         const d = drops[i];
         const moveStep = d.speed * effectiveSpeed * dt;
@@ -195,17 +202,29 @@ export function RainCanvas({
         if (d.x < -120) d.x = width + 80;
         if (d.x > width + 120) d.x = -80;
 
-        const parallaxX = smoothMouseX * 18 * d.depth;
-        const parallaxY = smoothMouseY * 10 * d.depth;
+        if (d.depth > 0.9) {
+          nearIndices.push(i);
+          continue;
+        }
 
-        const drawX = d.x + parallaxX;
-        const drawY = d.y + parallaxY;
-
-        ctx.strokeStyle = `rgba(245, 240, 230, ${Math.min(0.45, d.opacity * energyAlphaBoost)})`;
-        ctx.lineWidth = d.width;
-        ctx.beginPath();
+        const drawX = d.x + smoothMouseX * 18 * d.depth;
+        const drawY = d.y + smoothMouseY * 10 * d.depth;
         ctx.moveTo(drawX, drawY);
         ctx.lineTo(drawX + d.len * baseSlope, drawY + d.len);
+      }
+      ctx.stroke();
+
+      if (nearIndices.length > 0) {
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = `rgba(245, 240, 230, ${Math.min(0.45, 0.34 * energyAlphaBoost).toFixed(2)})`;
+        ctx.beginPath();
+        for (let k = 0; k < nearIndices.length; k++) {
+          const d = drops[nearIndices[k]];
+          const drawX = d.x + smoothMouseX * 18 * d.depth;
+          const drawY = d.y + smoothMouseY * 10 * d.depth;
+          ctx.moveTo(drawX, drawY);
+          ctx.lineTo(drawX + d.len * baseSlope, drawY + d.len);
+        }
         ctx.stroke();
       }
 
@@ -223,7 +242,7 @@ export function RainCanvas({
         r.y += r.vy * dt;
         r.radius += 0.45 * dt;
 
-        ctx.strokeStyle = `rgba(245, 240, 230, ${alpha})`;
+        ctx.strokeStyle = `rgba(245, 240, 230, ${alpha.toFixed(2)})`;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(r.x, r.y);
@@ -232,7 +251,7 @@ export function RainCanvas({
 
         ctx.beginPath();
         ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(238, 106, 44, ${alpha * 0.65})`;
+        ctx.strokeStyle = `rgba(238, 106, 44, ${(alpha * 0.65).toFixed(2)})`;
         ctx.stroke();
       }
 
@@ -240,7 +259,7 @@ export function RainCanvas({
     };
 
     const start = () => {
-      if (rafId !== null || document.hidden || motionQuery.matches) return;
+      if (rafId !== null || document.hidden || motionQuery.matches || !isVisible) return;
       lastTime = performance.now();
       rafId = window.requestAnimationFrame(frame);
     };
@@ -266,6 +285,16 @@ export function RainCanvas({
       }
     };
 
+    const io = new IntersectionObserver(
+      (entries) => {
+        isVisible = entries.some((entry) => entry.isIntersecting);
+        if (isVisible) start();
+        else stop();
+      },
+      { threshold: 0.01 }
+    );
+    if (canvas.parentElement) io.observe(canvas.parentElement);
+
     resize();
     start();
 
@@ -277,6 +306,7 @@ export function RainCanvas({
 
     return () => {
       stop();
+      io.disconnect();
       ro.disconnect();
       window.removeEventListener('pointermove', handlePointerMove);
       document.removeEventListener('visibilitychange', handleVisibility);

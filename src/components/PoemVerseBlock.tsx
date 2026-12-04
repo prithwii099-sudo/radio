@@ -19,11 +19,20 @@ export function PoemVerseBlock({ activeMood, variant }: PoemVerseBlockProps) {
       data-testid={`poem-block-${variant}`}
       className={
         isListen
-          ? 'mt-8 rounded-[32px] bg-[#F5F0E6] text-[#0E1A80] p-6 sm:p-10 shadow-[0_20px_52px_rgba(8,14,96,0.34)]'
-          : 'mt-10 rounded-[28px] border border-[#2236E8]/22 bg-[#FFFFFF]/55 text-[#0E1A80] p-6 sm:p-9'
+          ? 'mt-8 rounded-[28px] bg-[#F5F0E6] text-[#0E1A80] p-6 sm:p-10 shadow-[0_24px_60px_rgba(8,14,96,0.36)]'
+          : 'mt-8 sm:mt-10 rounded-[24px] border border-[#2236E8]/15 bg-[#FFFFFF] text-[#0E1A80] p-6 sm:p-10'
       }
     >
       <article key={mood.id} className="animate-poem-fade">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 pb-4 mb-6 border-b border-[#2236E8]/15">
+          <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#B8430F] font-medium">
+            Verse {mood.number} / Monsoon anthology
+          </span>
+          <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#0E1A80]/82">
+            {mood.name}
+          </span>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
           <blockquote lang="bn" className="lg:col-span-7">
             <p className="font-bengali text-2xl sm:text-3xl md:text-[2.15rem] font-medium leading-[1.68] text-[#0E1A80]">
@@ -35,17 +44,17 @@ export function PoemVerseBlock({ activeMood, variant }: PoemVerseBlockProps) {
             </p>
           </blockquote>
 
-          <div className="lg:col-span-5 flex flex-col justify-between gap-5 lg:border-l lg:border-[#2236E8]/18 lg:pl-8">
-            <p className="font-serif text-xl sm:text-2xl leading-[1.48] text-[#0E1A80]/90 max-w-[44ch]">
+          <div className="lg:col-span-5 flex flex-col justify-between gap-5 lg:border-l lg:border-[#2236E8]/16 lg:pl-8">
+            <p className="font-serif text-xl sm:text-2xl leading-[1.48] text-[#0E1A80]/92 max-w-[44ch]">
               {mood.poem.meaning}
             </p>
 
-            <div className="pt-2 border-t border-[#2236E8]/15 flex flex-wrap items-baseline justify-between gap-3">
+            <div className="pt-3 border-t border-[#2236E8]/14 flex flex-wrap items-baseline justify-between gap-3">
               <div>
                 <p lang="bn" className="font-bengali text-base font-medium text-[#2236E8]">
                   {mood.poem.title}
                 </p>
-                <p className="font-mono text-xs text-[#0E1A80]/75">
+                <p className="font-mono text-xs text-[#0E1A80]/85">
                   {mood.poem.poet}
                 </p>
               </div>
@@ -55,7 +64,7 @@ export function PoemVerseBlock({ activeMood, variant }: PoemVerseBlockProps) {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={`Read ${mood.poem.title} on ${mood.poem.sourceLabel}`}
-                className="inline-flex min-h-[44px] items-center gap-1.5 font-mono text-xs text-[#2236E8] underline underline-offset-4 hover:text-[#EE6A2C] transition-colors shrink-0"
+                className="inline-flex min-h-[44px] items-center gap-1.5 font-mono text-xs text-[#2236E8] underline underline-offset-4 hover:text-[#EE6A2C] transition-colors whitespace-nowrap shrink-0"
               >
                 <span>{mood.poem.sourceLabel}</span>
                 <span aria-hidden="true">↗</span>
@@ -67,3 +76,4 @@ export function PoemVerseBlock({ activeMood, variant }: PoemVerseBlockProps) {
     </section>
   );
 }
+

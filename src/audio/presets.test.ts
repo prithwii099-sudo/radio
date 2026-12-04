@@ -10,6 +10,7 @@ import {
   MOODS,
   getListenPresetById,
 } from '../data/moods';
+import { SOUND_LIBRARY, findSoundById } from '../data/soundLibrary';
 import { parseAiffPcm } from './aiffDecoder';
 import { computeRmsTrimGain, pickRandomStartOffset } from './loopProcessor';
 import {
@@ -73,7 +74,7 @@ test('logarithmic gain curve maps 0% to 0, 100% to 1, and stays monotonic & conc
   assert.ok(g50 < 0.3);
 });
 
-test('listen mood presets configure warm/muffled/bright filters and 2s crossfade', () => {
+test('listen mood presets configure warm/muffled/bright filters, curated library sources, and 2s crossfade', () => {
   const nostalgic = getListenPresetById('nostalgic');
   const lonely = getListenPresetById('lonely');
   const hopeful = getListenPresetById('hopeful');
@@ -88,10 +89,18 @@ test('listen mood presets configure warm/muffled/bright filters and 2s crossfade
   assert.equal(lonely.filter.lowpassHz, 2500); // Lonely: low-pass around 2.5 kHz
   assert.ok(hopeful.filter.highShelfGainDb > 0); // Hopeful: slight high-shelf boost
 
-  assert.ok(lonely.levels.nightDownpour > nostalgic.levels.nightDownpour);
-  assert.ok(lonely.levels.rickshawBell < 10);
-  assert.ok(hopeful.levels.metalRoof > nostalgic.levels.metalRoof);
-  assert.ok(hopeful.levels.rickshawBell > nostalgic.levels.rickshawBell);
+  // Every preset uses valid SoundLibrary entries across all 5 channels
+  const showcased = new Set<string>();
+  for (const preset of LISTEN_MOOD_PRESETS) {
+    for (const soundId of Object.values(preset.sources)) {
+      assert.ok(findSoundById(soundId), `Unknown preset sound ID: ${soundId}`);
+      showcased.add(soundId);
+    }
+  }
+  // Across the 3 mood presets, all 15 SoundLibrary entries are showcased
+  assert.equal(showcased.size, SOUND_LIBRARY.length);
+  assert.ok(lonely.levels.seamlessRain > nostalgic.levels.seamlessRain);
+  assert.ok(hopeful.levels.nightDownpour > nostalgic.levels.nightDownpour);
 });
 
 test('interpolateMixerLevels transitions cleanly between presets', () => {
@@ -133,17 +142,100 @@ test('rickshaw bell interval, pitch (+/-1.5st), volume (+/-15%), and pan sweep (
   assert.ok(sweepR2L.durationSeconds >= 2.0 && sweepR2L.durationSeconds <= 3.0);
 });
 
-test('parseAiffPcm decodes the uploaded .aiff rickshaw file and RMS/offset helpers behave cleanly', () => {
-  const relPath = AUDIO_ASSETS.streetAmbience.replace(/^\//, '');
-  const fullPath = path.join(process.cwd(), 'public', relPath);
-  const bytes = fs.readFileSync(fullPath);
-  const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+function buildSyntheticAiffBuffer(sampleRate: number, samples: number[]): ArrayBuffer {
+  const channels = 1;
+  const bytesPerSample = 2;
+  const numFrames = samples.length;
+  const ssndDataSize = numFrames * channels * bytesPerSample;
+  const totalSize = 12 + (8 + 18) + (8 + 8 + ssndDataSize);
+  const buf = new ArrayBuffer(totalSize);
+  const view = new DataView(buf);
+  const writeAscii = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
 
-  const decoded = parseAiffPcm(arrayBuffer);
-  assert.equal(decoded.channels, 2);
-  assert.equal(decoded.sampleRate, 96000);
-  assert.ok(decoded.length > 1_000_000);
-  assert.ok(decoded.channelData[0].some((v) => Math.abs(v) > 0.01));
+  writeAscii(0, 'FORM');
+  view.setUint32(4, totalSize - 8, false);
+  writeAscii(8, 'AIFF');
+
+  // COMM chunk (18 bytes)
+  writeAscii(12, 'COMM');
+  view.setUint32(16, 18, false);
+  view.setUint16(20, channels, false);
+  view.setUint32(22, numFrames, false);
+  view.setUint16(26, 16, false);
+  // Encode 44100 Hz (0x400E 0xAC440000 0x00000000) or 48000 Hz (0x400E 0xBB800000 0x00000000)
+  view.setUint16(28, 0x400e, false);
+  view.setUint32(30, sampleRate === 48000 ? 0xbb800000 : 0xac440000, false);
+  view.setUint32(34, 0, false);
+
+  // SSND chunk
+  const ssndStart = 38;
+  writeAscii(ssndStart, 'SSND');
+  view.setUint32(ssndStart + 4, 8 + ssndDataSize, false);
+  view.setUint32(ssndStart + 8, 0, false);
+  view.setUint32(ssndStart + 12, 0, false);
+  samples.forEach((val, idx) => {
+    view.setInt16(ssndStart + 16 + idx * 2, val, false);
+  });
+  return buf;
+}
+
+test('parseAiffPcm decodes 16-bit PCM AIFF buffers and all 14 verified local audio recordings exist on disk', () => {
+  const synthBuf = buildSyntheticAiffBuffer(48000, [0, 16384, -16384, 32767]);
+  const decoded = parseAiffPcm(synthBuf);
+  assert.equal(decoded.channels, 1);
+  assert.equal(decoded.sampleRate, 48000);
+  assert.equal(decoded.length, 4);
+  assert.ok(Math.abs(decoded.channelData[0][1] - 0.5) < 0.001);
+
+  const uniqueAudioUrls = new Set<string>(Object.values(AUDIO_ASSETS));
+  const ids = new Set<string>();
+  const codes = new Set<string>();
+  for (const entry of SOUND_LIBRARY) {
+    assert.ok(!ids.has(entry.id), `Duplicate sound id: ${entry.id}`);
+    assert.ok(!codes.has(entry.shareCode), `Duplicate shareCode: ${entry.shareCode}`);
+    ids.add(entry.id);
+    codes.add(entry.shareCode);
+    assert.ok(entry.durationSeconds > 10, `Unexpected duration for ${entry.id}`);
+    assert.ok(entry.creator.length > 0 && entry.licence.length > 0);
+    assert.ok(entry.sourceUrl.startsWith('https://freesound.org/'));
+    uniqueAudioUrls.add(entry.url);
+  }
+
+  let totalAudioBytes = 0;
+  for (const url of uniqueAudioUrls) {
+    assert.ok(
+      url.endsWith('.m4a') || url.endsWith('.mp3'),
+      `Expected compressed .m4a or .mp3 asset, got ${url}`
+    );
+    const fullPath = path.join(process.cwd(), 'public', url.replace(/^\//, ''));
+    assert.ok(fs.existsSync(fullPath), `Missing audio asset on disk: ${fullPath}`);
+    const stat = fs.statSync(fullPath);
+    assert.ok(stat.size > 100_000, `Audio file unexpectedly tiny: ${fullPath}`);
+    totalAudioBytes += stat.size;
+  }
+  assert.equal(uniqueAudioUrls.size, 14);
+  assert.ok(totalAudioBytes < 28 * 1024 * 1024, `Audio footprint too large: ${totalAudioBytes}`);
+
+  // Thunder, bicycle bells, and footsteps must preserve natural oneshot playback
+  assert.equal(findSoundById('distant-thunder-sarson')?.playMode, 'oneshot');
+  assert.equal(findSoundById('traditional-bicycle-bell-trpete')?.playMode, 'oneshot');
+  assert.equal(findSoundById('rickshaw-bell')?.playMode, 'oneshot');
+  assert.equal(findSoundById('puddle-footsteps-inspectorj')?.playMode, 'oneshot');
+
+  // Unverified locations must not be fabricated; explicit Venezuela origin must be preserved
+  assert.equal(findSoundById('distant-thunder-sarson')?.location, null);
+  assert.equal(findSoundById('monsoon-night-frogs-felix-blume')?.location, 'Gran Sabana, Venezuela');
+
+  for (const mood of MOODS) {
+    const imgPath = path.join(process.cwd(), 'public', mood.photoSrc.replace(/^\//, ''));
+    assert.ok(
+      /\.(png|webp)$/i.test(mood.photoSrc),
+      `Expected PNG/WebP mood photo: ${mood.photoSrc}`
+    );
+    assert.ok(fs.existsSync(imgPath), `Missing mood photo on disk: ${imgPath}`);
+  }
 
   assert.equal(clampGain(1.5), 1);
   assert.ok(pickRandomStartOffset(120, () => 0.4) === 48);
@@ -153,8 +245,8 @@ test('parseAiffPcm decodes the uploaded .aiff rickshaw file and RMS/offset helpe
 });
 
 
-test('encodeMixHash and decodeMixHash roundtrip custom slider mixes cleanly', () => {
-  const sample = {
+test('encodeMixHash and decodeMixHash roundtrip legacy v1 mixes and v2 custom sound mixes cleanly', () => {
+  const legacySample = {
     levels: {
       seamlessRain: 72,
       tinRoof: 44,
@@ -166,11 +258,24 @@ test('encodeMixHash and decodeMixHash roundtrip custom slider mixes cleanly', ()
     preset: 'custom' as const,
   };
 
-  const hash = encodeMixHash(sample);
-  assert.equal(hash, '#mix=72.44.15.88.63.91.custom');
+  const legacyHash = encodeMixHash(legacySample);
+  assert.equal(legacyHash, '#mix=72.44.15.88.63.91.custom');
+  assert.deepEqual(decodeMixHash(legacyHash), legacySample);
 
-  const decoded = decodeMixHash(hash);
-  assert.deepEqual(decoded, sample);
+  const customSourceSample = {
+    ...legacySample,
+    sources: {
+      seamlessRain: 'birds-and-rain-mmiron',
+      tinRoof: 'distant-thunder-sarson',
+      nightDownpour: 'indoor-rain-on-glass-nicoproson',
+      metalRoof: 'monsoon-night-frogs-felix-blume',
+      rickshawBell: 'traditional-bicycle-bell-trpete',
+    },
+  };
+  const v2Hash = encodeMixHash(customSourceSample);
+  assert.equal(v2Hash, '#mix=72.44.15.88.63.91.custom~nb.th.wg.nf.ub');
+  assert.deepEqual(decodeMixHash(v2Hash), customSourceSample);
+
   assert.equal(decodeMixHash(''), null);
   assert.equal(decodeMixHash('#mix=bad.data'), null);
 });

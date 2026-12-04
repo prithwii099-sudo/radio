@@ -41,6 +41,7 @@ export function LiveAnalyserCanvas({
     let width = 0;
     let height = 0;
     let smoothEnergy = 0;
+    let peakEnergy = 0;
 
     const resize = () => {
       const parent = canvas.parentElement;
@@ -62,21 +63,28 @@ export function LiveAnalyserCanvas({
       const hasData = playing && getTimeDomainRef.current(waveformBuf);
       const rawEnergy = playing ? getEnergyRef.current() : 0;
       smoothEnergy += (rawEnergy - smoothEnergy) * 0.22;
+      peakEnergy = Math.max(smoothEnergy, peakEnergy * 0.985);
+      if (!playing) peakEnergy = 0;
 
       const midY = height * 0.5;
-      const meterWidth = 10;
-      const waveRight = width - meterWidth - 14;
+      const meterWidth = 12;
+      const waveRight = width - meterWidth - 18;
 
-      // Baseline reference hairlines
+      // Oscilloscope baseline & subtle quarter calibration marks
       ctx.strokeStyle = 'rgba(34, 54, 232, 0.14)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, midY);
       ctx.lineTo(waveRight, midY);
+      for (let i = 1; i < 8; i++) {
+        const tx = (waveRight / 8) * i;
+        ctx.moveTo(tx, midY - 4);
+        ctx.lineTo(tx, midY + 4);
+      }
       ctx.stroke();
 
       // Real time-domain waveform from Web Audio AnalyserNode
-      ctx.strokeStyle = playing ? '#2236E8' : 'rgba(34, 54, 232, 0.35)';
+      ctx.strokeStyle = playing ? '#2236E8' : 'rgba(34, 54, 232, 0.34)';
       ctx.lineWidth = 2;
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -86,8 +94,7 @@ export function LiveAnalyserCanvas({
 
       for (let i = 0; i < samples; i++) {
         const sample = hasData ? (waveformBuf[i] - 128) / 128 : 0;
-        // Amplify subtle rain waveform visually while remaining proportional to true PCM amplitude
-        const amplitude = Math.max(-1, Math.min(1, sample * 2.4));
+        const amplitude = Math.max(-1, Math.min(1, sample * 2.6));
         const x = i * sliceX;
         const y = midY + amplitude * (height * 0.42);
         if (i === 0) ctx.moveTo(x, y);
@@ -95,14 +102,33 @@ export function LiveAnalyserCanvas({
       }
       ctx.stroke();
 
-      // Right-hand vertical RMS level meter
+      // Right-hand segmented analogue VU level bar + peak-hold hairline
       const barX = width - meterWidth;
-      ctx.fillStyle = 'rgba(34, 54, 232, 0.12)';
-      ctx.fillRect(barX, 4, meterWidth, height - 8);
+      const barTop = 4;
+      const barHeight = Math.max(8, height - 8);
+      const segments = 10;
+      const gap = 2;
+      const segHeight = (barHeight - gap * (segments - 1)) / segments;
+      const activeSegments = Math.round(smoothEnergy * segments);
 
-      const levelPx = Math.max(2, smoothEnergy * (height - 8));
-      ctx.fillStyle = smoothEnergy > 0.72 ? '#EE6A2C' : '#2236E8';
-      ctx.fillRect(barX, height - 4 - levelPx, meterWidth, levelPx);
+      for (let s = 0; s < segments; s++) {
+        const segIdxFromBottom = segments - 1 - s;
+        const sy = barTop + s * (segHeight + gap);
+        const lit = playing && segIdxFromBottom < activeSegments;
+        const isWarmZone = segIdxFromBottom >= 7;
+        ctx.fillStyle = lit
+          ? isWarmZone
+            ? '#EE6A2C'
+            : '#2236E8'
+          : 'rgba(14, 26, 128, 0.12)';
+        ctx.fillRect(barX, sy, meterWidth, Math.max(1, segHeight));
+      }
+
+      if (playing && peakEnergy > 0.04) {
+        const peakY = barTop + barHeight * (1 - Math.min(1, peakEnergy));
+        ctx.fillStyle = '#EE6A2C';
+        ctx.fillRect(barX - 2, Math.max(barTop, peakY - 1), meterWidth + 4, 2);
+      }
     };
 
     const loop = () => {

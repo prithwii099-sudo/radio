@@ -7,6 +7,7 @@ import {
   decodeMixHash,
   encodeMixHash,
   loadMixFromStorage,
+  normalizeChannelSources,
   saveMixToStorage,
   type PresetSelection,
 } from './audio/mixStorage';
@@ -42,10 +43,12 @@ import {
   DEFAULT_MIXER_LEVELS,
   getListenPresetById,
   getMoodById,
+  type ChannelSources,
   type MixerLayerId,
   type MixerLevels,
   type MoodId,
 } from './data/moods';
+import type { SoundId } from './data/soundLibrary';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -59,14 +62,25 @@ function readRouteFromPathname(): AppRoute {
 function readInitialMixState() {
   if (typeof window !== 'undefined') {
     const fromHash = decodeMixHash(window.location.hash);
-    if (fromHash) return fromHash;
+    if (fromHash) {
+      return {
+        ...fromHash,
+        sources: normalizeChannelSources(fromHash.sources, fromHash.preset),
+      };
+    }
     const fromStorage = loadMixFromStorage();
-    if (fromStorage) return fromStorage;
+    if (fromStorage) {
+      return {
+        ...fromStorage,
+        sources: normalizeChannelSources(fromStorage.sources, fromStorage.preset),
+      };
+    }
   }
   return {
     levels: { ...DEFAULT_MIXER_LEVELS },
     masterVolumePercent: 80,
     preset: 'nostalgic' as PresetSelection,
+    sources: { ...getListenPresetById('nostalgic').sources },
   };
 }
 
@@ -85,6 +99,10 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasStartedAudio, setHasStartedAudio] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [channelLoading, setChannelLoading] = useState<Partial<Record<MixerLayerId, boolean>>>({});
+  const [previewPlayingId, setPreviewPlayingId] = useState<SoundId | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<SoundId | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [rickshawPassing, setRickshawPassing] = useState(false);
 
   const [masterVolumePercent, setMasterVolumePercent] = useState(
@@ -92,6 +110,9 @@ export default function App() {
   );
   const [mixerLevels, setMixerLevels] = useState<MixerLevels>(
     () => ({ ...initialMixRef.current.levels })
+  );
+  const [channelSources, setChannelSources] = useState<ChannelSources>(
+    () => ({ ...initialMixRef.current.sources })
   );
   const [activeFilterLabel, setActiveFilterLabel] = useState<string>(() =>
     initialPreset === 'custom'
@@ -119,12 +140,17 @@ export default function App() {
   const transitionTimersRef = useRef<number[]>([]);
   const rickshawFlashTimerRef = useRef<number | null>(null);
   const mixerLevelsRef = useRef<MixerLevels>(mixerLevels);
+  const channelSourcesRef = useRef<ChannelSources>(channelSources);
   const studySettingsRef = useRef<StudySettings>(studySettings);
   const studyRuntimeRef = useRef<StudyRuntime>(studyRuntime);
 
   useEffect(() => {
     mixerLevelsRef.current = mixerLevels;
   }, [mixerLevels]);
+
+  useEffect(() => {
+    channelSourcesRef.current = channelSources;
+  }, [channelSources]);
 
   useEffect(() => {
     studySettingsRef.current = studySettings;
@@ -135,36 +161,45 @@ export default function App() {
     studyRuntimeRef.current = studyRuntime;
   }, [studyRuntime]);
 
-  // Persist current mix whenever sliders, master volume, or preset change
+  // Persist current mix whenever sliders, channel sources, master volume, or preset change
   useEffect(() => {
     saveMixToStorage({
       levels: mixerLevels,
       masterVolumePercent,
       preset: activeListenPreset,
+      sources: channelSources,
     });
-  }, [mixerLevels, masterVolumePercent, activeListenPreset]);
+  }, [mixerLevels, channelSources, masterVolumePercent, activeListenPreset]);
 
   // Persistent Web Audio lifecycle across / <-> /listen
   useEffect(() => {
     const engine = new RainAudioEngine();
     engineRef.current = engine;
 
-    // Seed engine with initial restored mix & filter
+    // Seed engine with initial restored mix, channel sources, & filter
     const init = initialMixRef.current;
     engine.setMasterVolumePercent(init.masterVolumePercent);
-    const layerIds: MixerLayerId[] = [
-      'seamlessRain',
-      'tinRoof',
-      'nightDownpour',
-      'metalRoof',
-      'rickshawBell',
-    ];
-    for (const id of layerIds) {
-      engine.setLayerLevel(id, init.levels[id], 0.03);
-    }
+    const initFilter =
+      init.preset === 'custom'
+        ? DEFAULT_FILTER_CONFIG
+        : getListenPresetById(init.preset).filter;
+    engine.crossfadeToPreset(init.levels, initFilter, 0.03, init.sources);
 
     const unsubLoading = engine.onLoadingChange((loading) => {
       setIsLoadingAudio(loading);
+    });
+
+    const unsubChannelLoading = engine.onChannelLoadingChange((channels) => {
+      setChannelLoading(channels);
+    });
+
+    const unsubPreview = engine.onPreviewChange((state) => {
+      setPreviewPlayingId(state.playingId);
+      setPreviewLoadingId(state.loadingId);
+    });
+
+    const unsubError = engine.onErrorChange((errMsg) => {
+      setAudioError(errMsg);
     });
 
     const unsubRickshaw = engine.onRickshawPass((durationMs) => {
@@ -187,6 +222,9 @@ export default function App() {
 
     return () => {
       unsubLoading();
+      unsubChannelLoading();
+      unsubPreview();
+      unsubError();
       unsubRickshaw();
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
@@ -277,7 +315,9 @@ export default function App() {
     const onHashChange = () => {
       const parsed = decodeMixHash(window.location.hash);
       if (!parsed) return;
+      const nextSources = normalizeChannelSources(parsed.sources, parsed.preset);
       setMixerLevels(parsed.levels);
+      setChannelSources(nextSources);
       setMasterVolumePercent(parsed.masterVolumePercent);
       setActiveListenPreset(parsed.preset);
       if (parsed.preset !== 'custom') {
@@ -294,7 +334,8 @@ export default function App() {
           parsed.preset === 'custom'
             ? DEFAULT_FILTER_CONFIG
             : getListenPresetById(parsed.preset).filter,
-          0.4
+          0.4,
+          nextSources
         );
       }
     };
@@ -336,20 +377,41 @@ export default function App() {
     const ctx = gsap.context(() => {
       if (reduced) {
         gsap.set('.hero-letter-inner', { yPercent: 0, opacity: 1 });
-        gsap.set('.reveal-block, .reveal-card', { y: 0, opacity: 1 });
+        gsap.set('.hero-radio-cutout, .hero-lower-copy, .reveal-block, .reveal-card', {
+          y: 0,
+          scale: 1,
+          opacity: 1,
+        });
         return;
       }
 
       gsap.from('.hero-letter-inner', {
         yPercent: 105,
-        duration: 1.05,
-        stagger: 0.04,
+        duration: 1.0,
+        stagger: 0.038,
         ease: 'power3.out',
         clearProps: 'transform',
       });
 
+      gsap.from('.hero-radio-cutout', {
+        y: 16,
+        scale: 0.985,
+        duration: 0.95,
+        delay: 0.14,
+        ease: 'power3.out',
+        clearProps: 'transform',
+      });
+
+      gsap.from('.hero-lower-copy', {
+        y: 12,
+        duration: 0.85,
+        delay: 0.24,
+        ease: 'power2.out',
+        clearProps: 'transform',
+      });
+
       gsap.to('.hero-title', {
-        yPercent: -14,
+        yPercent: -12,
         ease: 'none',
         scrollTrigger: {
           trigger: '#hero',
@@ -360,7 +422,7 @@ export default function App() {
       });
 
       gsap.to('.hero-radio-cutout', {
-        yPercent: -5,
+        yPercent: -4,
         ease: 'none',
         scrollTrigger: {
           trigger: '#hero',
@@ -372,32 +434,32 @@ export default function App() {
 
       gsap.utils.toArray<HTMLElement>('.reveal-block').forEach((el) => {
         gsap.from(el, {
-          y: 20,
-          opacity: 0,
-          duration: 0.75,
+          y: 14,
+          duration: 0.65,
           ease: 'power2.out',
-          clearProps: 'transform,opacity',
+          clearProps: 'transform',
           scrollTrigger: {
             trigger: el,
-            start: 'top 90%',
+            start: 'top 95%',
             once: true,
           },
         });
       });
 
       gsap.from('.reveal-card', {
-        y: 18,
-        opacity: 0,
-        duration: 0.6,
-        stagger: 0.07,
+        y: 14,
+        duration: 0.55,
+        stagger: 0.06,
         ease: 'power2.out',
-        clearProps: 'transform,opacity',
+        clearProps: 'transform',
         scrollTrigger: {
           trigger: '#moods',
-          start: 'top 86%',
+          start: 'top 94%',
           once: true,
         },
       });
+
+      window.requestAnimationFrame(() => ScrollTrigger.refresh());
     }, rootRef);
 
     return () => {
@@ -423,6 +485,7 @@ export default function App() {
               levels: mixerLevelsRef.current,
               masterVolumePercent,
               preset: activeListenPreset,
+              sources: channelSourcesRef.current,
             })
           : '';
       const nextUrl = targetRoute === 'listen' ? `/listen${hashSuffix}` : '/';
@@ -459,6 +522,7 @@ export default function App() {
     setActiveMood(moodId);
     setActiveListenPreset(moodId);
     setActiveFilterLabel(preset.filter.label);
+    setChannelSources({ ...preset.sources });
 
     if (sliderRafRef.current !== null) {
       window.cancelAnimationFrame(sliderRafRef.current);
@@ -481,7 +545,12 @@ export default function App() {
     };
 
     sliderRafRef.current = window.requestAnimationFrame(step);
-    engineRef.current?.crossfadeToPreset(endLevels, preset.filter, MOOD_CROSSFADE_SECONDS);
+    engineRef.current?.crossfadeToPreset(
+      endLevels,
+      preset.filter,
+      MOOD_CROSSFADE_SECONDS,
+      preset.sources
+    );
   }, []);
 
   const handleSelectListenPreset = useCallback(
@@ -565,6 +634,17 @@ export default function App() {
     setActiveFilterLabel('Custom mix');
     setMixerLevels((prev) => ({ ...prev, [layerId]: clean }));
     engineRef.current?.setLayerLevel(layerId, clean, 0.08);
+  }, []);
+
+  const handleChannelSoundChange = useCallback((layerId: MixerLayerId, soundId: SoundId) => {
+    setActiveListenPreset('custom');
+    setActiveFilterLabel('Custom mix');
+    setChannelSources((prev) => ({ ...prev, [layerId]: soundId }));
+    engineRef.current?.setLayerSound(layerId, soundId, true);
+  }, []);
+
+  const handleTogglePreview = useCallback((soundId: SoundId) => {
+    void engineRef.current?.previewSound(soundId);
   }, []);
 
   const handlePageOneMoodSelect = useCallback(
@@ -688,6 +768,7 @@ export default function App() {
       levels: mixerLevelsRef.current,
       masterVolumePercent,
       preset: activeListenPreset,
+      sources: channelSourcesRef.current,
     });
     const shareUrl = `${window.location.origin}/listen${hash}`;
     window.history.replaceState({}, '', `/listen${hash}`);
@@ -708,6 +789,7 @@ export default function App() {
       activePhotoMood: activeMood,
       activePreset: activeListenPreset,
       levels: mixerLevelsRef.current,
+      sources: channelSourcesRef.current,
       siteUrl: `${cleanHost}/listen`,
     });
   }, [activeMood, activeListenPreset]);
@@ -730,15 +812,27 @@ export default function App() {
       data-mood={activeMood}
       className="min-h-screen bg-[#2236E8] text-[#F5F0E6]"
     >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:bg-[#F5F0E6] focus:px-5 focus:py-2.5 focus:font-serif focus:text-lg focus:text-[#2236E8] focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+
       <PageTransitionOverlay phase={wipePhase} />
 
       {route === 'listen' ? (
         <ListenPage
           isPlaying={isPlaying}
           isLoadingAudio={isLoadingAudio}
+          channelLoading={channelLoading}
+          audioError={audioError}
           rickshawPassing={rickshawPassing}
           masterVolumePercent={masterVolumePercent}
           levels={mixerLevels}
+          channelSources={channelSources}
+          previewPlayingId={previewPlayingId}
+          previewLoadingId={previewLoadingId}
           activePreset={activeListenPreset}
           activePhotoMood={activeMood}
           activeFilterLabel={activeFilterLabel}
@@ -753,6 +847,8 @@ export default function App() {
           onTogglePlay={handleTogglePlay}
           onMasterVolumeChange={handleMasterVolumePercent}
           onLayerChange={handleLayerSliderChange}
+          onChannelSoundChange={handleChannelSoundChange}
+          onTogglePreview={handleTogglePreview}
           onSelectPreset={handleSelectListenPreset}
           onSelectSleepTimer={handleSelectSleepTimer}
           onToggleStudyEnabled={handleToggleStudyEnabled}
@@ -765,8 +861,9 @@ export default function App() {
         />
       ) : (
         <>
-          <main>
+          <main id="main-content">
             <HeroSection
+              activeMoodId={activeMood}
               rainDensity={activePreset.rainStreakDensity}
               rainSpeed={activePreset.rainStreakSpeed}
               tuningState={tuningState}
@@ -788,12 +885,16 @@ export default function App() {
             <LinerNotesSection />
           </main>
 
-          <Footer onNavigateListen={() => navigateWithCobaltWipe('listen')} />
+          <Footer
+            hasNowPlayingBar={hasStartedAudio || isPlaying}
+            onNavigateListen={() => navigateWithCobaltWipe('listen')}
+          />
 
           <NowPlayingBar
             visible={hasStartedAudio || isPlaying}
             isPlaying={isPlaying}
             isLoadingAudio={isLoadingAudio}
+            audioError={audioError}
             activeMood={activeMood}
             onTogglePlay={handleTogglePlay}
             onOpenMixer={() => navigateWithCobaltWipe('listen')}

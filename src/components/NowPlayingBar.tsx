@@ -4,6 +4,7 @@ interface NowPlayingBarProps {
   visible: boolean;
   isPlaying: boolean;
   isLoadingAudio: boolean;
+  audioError: string | null;
   activeMood: MoodId;
   onTogglePlay: () => void;
   onOpenMixer: () => void;
@@ -13,6 +14,7 @@ export function NowPlayingBar({
   visible,
   isPlaying,
   isLoadingAudio,
+  audioError,
   activeMood,
   onTogglePlay,
   onOpenMixer,
@@ -42,8 +44,12 @@ export function NowPlayingBar({
           <p className="truncate font-serif text-lg sm:text-xl leading-tight text-[#FFFFFF]">
             {mood.trackName}
           </p>
-          <p className="truncate font-mono text-[11px] text-[#F5F0E6]/80">
-            {isLoadingAudio ? 'Decoding field recordings...' : `${mood.name} preset`}
+          <p className="truncate font-mono text-[11px] text-[#F5F0E6]/88">
+            {audioError
+              ? audioError
+              : isLoadingAudio
+                ? 'Decoding field recordings...'
+                : `${mood.name} preset`}
           </p>
         </div>
       </div>

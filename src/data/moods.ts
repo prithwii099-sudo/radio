@@ -1,3 +1,5 @@
+import { type SoundId } from './soundLibrary';
+
 export type MoodId = 'nostalgic' | 'lonely' | 'hopeful';
 
 export type RainLayerKey = 'softRain' | 'heavyRain' | 'distantThunder';
@@ -12,12 +14,14 @@ export type MixerLayerId =
   | 'rickshawBell';
 
 export type MixerLevels = Record<MixerLayerId, number>; // 0..100 percentage
+export type ChannelSources = Record<MixerLayerId, SoundId>;
 
 export interface MixerLayerMeta {
   id: MixerLayerId;
   name: string;
   sublabel: string;
   defaultPercent: number;
+  defaultSoundId: SoundId;
   kind: 'loop' | 'oneshot';
   urls: string[];
 }
@@ -28,44 +32,45 @@ export const MIXER_LAYERS: MixerLayerMeta[] = [
     name: 'Seamless rain',
     sublabel: 'soft, steady',
     defaultPercent: 70,
+    defaultSoundId: 'rain-on-roof',
     kind: 'loop',
-    urls: ['/assets/aistudio/78522__joedeshon__rain_on_a_roof_01_641bd5ba.wav'],
+    urls: ['/assets/audio/rain-on-roof.m4a'],
   },
   {
     id: 'tinRoof',
     name: 'Tin roof',
     sublabel: 'close, bright',
     defaultPercent: 35,
+    defaultSoundId: 'tin-roof',
     kind: 'loop',
-    urls: ['/assets/aistudio/23087__digifishmusic__rain-on-a-tin-roof_dbfb4456.wav'],
+    urls: ['/assets/audio/tin-roof.m4a'],
   },
   {
     id: 'nightDownpour',
     name: 'Night downpour',
     sublabel: 'heavy, wide',
     defaultPercent: 30,
+    defaultSoundId: 'night-downpour',
     kind: 'loop',
-    urls: [
-      '/assets/aistudio/184627__erbsland-music__heavy-rain-in-the-night-on-roof-and-window_697a3eba.wav',
-    ],
+    urls: ['/assets/audio/night-downpour.m4a'],
   },
   {
     id: 'metalRoof',
     name: 'Metal roof',
     sublabel: 'drumming',
     defaultPercent: 25,
+    defaultSoundId: 'metal-roof',
     kind: 'loop',
-    urls: ['/assets/aistudio/23087__digifishmusic__rain-on-a-tin-roof_dbfb4456.wav'],
+    urls: ['/assets/audio/tin-roof.m4a'],
   },
   {
     id: 'rickshawBell',
     name: 'Rickshaw bell',
     sublabel: 'Kolkata, passing',
     defaultPercent: 40,
+    defaultSoundId: 'rickshaw-bell',
     kind: 'oneshot',
-    urls: [
-      '/assets/aistudio/245287__calcuttan__rickshawfreeschoolstreetjune252013_0002_7f661ed7.aiff',
-    ],
+    urls: ['/assets/audio/rickshaw-bell.m4a'],
   },
 ];
 
@@ -75,6 +80,14 @@ export const DEFAULT_MIXER_LEVELS: MixerLevels = {
   nightDownpour: 30,
   metalRoof: 25,
   rickshawBell: 40,
+};
+
+export const DEFAULT_CHANNEL_SOURCES: ChannelSources = {
+  seamlessRain: 'rain-on-roof',
+  tinRoof: 'tin-roof',
+  nightDownpour: 'night-downpour',
+  metalRoof: 'metal-roof',
+  rickshawBell: 'rickshaw-bell',
 };
 
 export interface FilterConfig {
@@ -96,6 +109,7 @@ export interface ListenMoodPreset {
   number: string;
   name: string;
   levels: MixerLevels;
+  sources: ChannelSources;
   filter: FilterConfig;
 }
 
@@ -105,11 +119,18 @@ export const LISTEN_MOOD_PRESETS: ListenMoodPreset[] = [
     number: '01',
     name: 'Nostalgic',
     levels: {
-      seamlessRain: 64,
-      tinRoof: 68,
-      nightDownpour: 26,
-      metalRoof: 24,
-      rickshawBell: 45,
+      seamlessRain: 62,
+      tinRoof: 64,
+      nightDownpour: 36,
+      metalRoof: 22,
+      rickshawBell: 48,
+    },
+    sources: {
+      seamlessRain: 'rain-on-roof',
+      tinRoof: 'tin-roof',
+      nightDownpour: 'rainwater-drain-benboncan',
+      metalRoof: 'puddle-footsteps-inspectorj',
+      rickshawBell: 'rickshaw-bell',
     },
     filter: {
       lowpassHz: 4800,
@@ -123,11 +144,18 @@ export const LISTEN_MOOD_PRESETS: ListenMoodPreset[] = [
     number: '02',
     name: 'Lonely',
     levels: {
-      seamlessRain: 48,
-      tinRoof: 18,
-      nightDownpour: 82,
-      metalRoof: 22,
-      rickshawBell: 6,
+      seamlessRain: 68,
+      tinRoof: 38,
+      nightDownpour: 44,
+      metalRoof: 26,
+      rickshawBell: 18,
+    },
+    sources: {
+      seamlessRain: 'indoor-rain-on-glass-nicoproson',
+      tinRoof: 'distant-thunder-sarson',
+      nightDownpour: 'night-downpour',
+      metalRoof: 'monsoon-night-frogs-felix-blume',
+      rickshawBell: 'wet-road-cars-pbimal',
     },
     filter: {
       lowpassHz: 2500,
@@ -141,11 +169,18 @@ export const LISTEN_MOOD_PRESETS: ListenMoodPreset[] = [
     number: '03',
     name: 'Hopeful',
     levels: {
-      seamlessRain: 42,
-      tinRoof: 44,
-      nightDownpour: 15,
-      metalRoof: 68,
-      rickshawBell: 74,
+      seamlessRain: 58,
+      tinRoof: 32,
+      nightDownpour: 54,
+      metalRoof: 28,
+      rickshawBell: 48,
+    },
+    sources: {
+      seamlessRain: 'birds-and-rain-mmiron',
+      tinRoof: 'metal-roof',
+      nightDownpour: 'roof-drips-pillonoise',
+      metalRoof: 'quiet-town-ambience-seroutonin',
+      rickshawBell: 'traditional-bicycle-bell-trpete',
     },
     filter: {
       lowpassHz: 16500,
@@ -211,12 +246,10 @@ export const SOUND_CREDITS: Array<{ layer: string; creator: string; title: strin
 ];
 
 export const AUDIO_ASSETS = {
-  rainRoof: '/assets/aistudio/78522__joedeshon__rain_on_a_roof_01_641bd5ba.wav',
-  heavyWindow:
-    '/assets/aistudio/184627__erbsland-music__heavy-rain-in-the-night-on-roof-and-window_697a3eba.wav',
-  tinRoof: '/assets/aistudio/23087__digifishmusic__rain-on-a-tin-roof_dbfb4456.wav',
-  streetAmbience:
-    '/assets/aistudio/245287__calcuttan__rickshawfreeschoolstreetjune252013_0002_7f661ed7.aiff',
+  rainRoof: '/assets/audio/rain-on-roof.m4a',
+  heavyWindow: '/assets/audio/night-downpour.m4a',
+  tinRoof: '/assets/audio/tin-roof.m4a',
+  streetAmbience: '/assets/audio/rickshaw-bell.m4a',
 } as const;
 
 export type FilterToneLabel = 'WARM' | 'MUFFLED' | 'BRIGHT';
@@ -243,10 +276,14 @@ export interface MoodPreset {
   id: MoodId;
   number: string;
   name: string;
+  frequencyKc: string;
+  dhakaPlace: string;
+  timeOfDay: string;
   trackName: string;
   memoryLine: string;
   poem: RainPoem;
   photoSrc: string;
+  photoSrcSet?: string;
   photoAlt: string;
   photoPosition: string;
   photoCropClass?: string;
@@ -261,6 +298,9 @@ export const MOODS: MoodPreset[] = [
     id: 'nostalgic',
     number: '01',
     name: 'Nostalgic',
+    frequencyKc: '780 KC',
+    dhakaPlace: 'Shankhari Bazar',
+    timeOfDay: 'Twilight, 18:40',
     trackName: 'Tea under corrugated tin',
     memoryLine: 'Cardamom steam rising off wet brickwork after dusk.',
     poem: {
@@ -278,8 +318,8 @@ export const MOODS: MoodPreset[] = [
       sourceUrl:
         'https://bn.wikisource.org/wiki/%E0%A6%B8%E0%A6%9E%E0%A7%8D%E0%A6%9A%E0%A6%AF%E0%A6%BC%E0%A6%BF%E0%A6%A4%E0%A6%BE/%E0%A6%AC%E0%A6%B0%E0%A7%8D%E0%A6%B7%E0%A6%BE%E0%A6%B0_%E0%A6%A6%E0%A6%BF%E0%A6%A8%E0%A7%87',
     },
-    photoSrc: '/assets/aistudio/image_33680ab0.png',
-    photoAlt: 'Classical architectural ruins under golden sunlit clouds',
+    photoSrc: '/assets/aistudio/image_ce79a5ea.png',
+    photoAlt: 'Classical cliffside temple ruins overlooking a misty green valley and cascading waterfall under sunlit clouds',
     photoPosition: 'center center',
     rainStreakDensity: 0.72,
     rainStreakSpeed: 1.0,
@@ -301,6 +341,9 @@ export const MOODS: MoodPreset[] = [
     id: 'lonely',
     number: '02',
     name: 'Lonely',
+    frequencyKc: '620 KC',
+    dhakaPlace: 'Wari',
+    timeOfDay: 'Midnight, 01:15',
     trackName: 'Midnight behind shut louvers',
     memoryLine: 'Heavy sheets of rain hammering one locked wooden window.',
     poem: {
@@ -316,10 +359,9 @@ export const MOODS: MoodPreset[] = [
       sourceUrl:
         'https://bn.wikisource.org/wiki/%E0%A6%97%E0%A7%80%E0%A6%A4%E0%A6%AC%E0%A6%BF%E0%A6%A4%E0%A6%BE%E0%A6%A8/%E0%A6%AA%E0%A7%8D%E0%A6%B0%E0%A6%95%E0%A7%83%E0%A6%A4%E0%A6%BF/%E0%A7%A9%E0%A7%A8',
     },
-    photoSrc: '/assets/aistudio/image_7bbfd0f9.png',
-    photoAlt: 'Classical temple and solitary statue framed against a dark nocturnal sky',
-    photoPosition: '50% 100%',
-    photoCropClass: 'scale-[1.46] origin-[50%_98%]',
+    photoSrc: '/assets/aistudio/image_284e9189.png',
+    photoAlt: 'Warm golden-hour dusk glowing across quiet river waters and tall riverside trees',
+    photoPosition: 'center center',
     rainStreakDensity: 1.0,
     rainStreakSpeed: 1.32,
     mix: {
@@ -340,6 +382,9 @@ export const MOODS: MoodPreset[] = [
     id: 'hopeful',
     number: '03',
     name: 'Hopeful',
+    frequencyKc: '1140 KC',
+    dhakaPlace: 'Lalbagh',
+    timeOfDay: 'Morning, 07:30',
     trackName: 'Morning puddles and brass bells',
     memoryLine: 'Cool light clearing over puddles as the first rickshaw passes.',
     poem: {
@@ -357,9 +402,9 @@ export const MOODS: MoodPreset[] = [
       sourceUrl:
         'https://bn.wikisource.org/wiki/%E0%A6%97%E0%A7%80%E0%A6%A4%E0%A6%AC%E0%A6%BF%E0%A6%A4%E0%A6%BE%E0%A6%A8/%E0%A6%AA%E0%A7%8D%E0%A6%B0%E0%A6%95%E0%A7%83%E0%A6%A4%E0%A6%BF/%E0%A7%A7%E0%A7%A8%E0%A7%A8',
     },
-    photoSrc: '/assets/aistudio/image_e68cc7b6.png',
-    photoAlt: 'Armored hands lifting a golden crown through deep blue mountain mist',
-    photoPosition: '46% center',
+    photoSrc: '/assets/aistudio/image_fb4517cc.png',
+    photoAlt: 'Shaded stone colonnade beside clear morning pools framed by sunlit foliage',
+    photoPosition: 'center 55%',
     rainStreakDensity: 0.45,
     rainStreakSpeed: 0.78,
     mix: {

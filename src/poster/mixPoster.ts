@@ -1,9 +1,11 @@
 import {
   MIXER_LAYERS,
   getMoodById,
+  type ChannelSources,
   type MixerLevels,
   type MoodId,
 } from '../data/moods';
+import { getSoundById } from '../data/soundLibrary';
 import type { PresetSelection } from '../audio/mixStorage';
 
 export const POSTER_WIDTH = 1080;
@@ -59,12 +61,16 @@ export function computeCoverCrop(
   return { sx, sy, sw, sh };
 }
 
-export function buildPosterBars(levels: MixerLevels): PosterBarSpec[] {
+export function buildPosterBars(
+  levels: MixerLevels,
+  sources?: ChannelSources
+): PosterBarSpec[] {
   return MIXER_LAYERS.map((layer) => {
     const pct = Math.max(0, Math.min(100, Math.round(levels[layer.id] ?? 0)));
+    const label = sources ? getSoundById(sources[layer.id]).shortTitle : layer.name;
     return {
       id: layer.id,
-      label: layer.name,
+      label,
       percent: pct,
       fillRatio: pct / 100,
       accent: layer.id === 'rickshawBell',
@@ -153,6 +159,7 @@ export interface RenderPosterParams {
   activePhotoMood: MoodId;
   activePreset: PresetSelection;
   levels: MixerLevels;
+  sources?: ChannelSources;
   siteUrl: string;
 }
 
@@ -176,24 +183,22 @@ export async function renderMixPosterCanvas(
     params.activePhotoMood,
     params.activePreset
   );
-  const bars = buildPosterBars(params.levels);
+  const bars = buildPosterBars(params.levels, params.sources);
 
   // Base cobalt ground
   ctx.fillStyle = '#2236E8';
   ctx.fillRect(0, 0, POSTER_WIDTH, POSTER_HEIGHT);
 
-  // Mood artwork with clean cover crop & museum cobalt grade
+  // Mood artwork with clean cover crop & atmospheric cobalt grade
   const img = await loadPosterImage(mood.photoSrc);
   if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-    const zoom = mood.id === 'lonely' ? 1.46 : 1;
-    const anchorY = mood.id === 'lonely' ? 0.92 : 0.5;
     const crop = computeCoverCrop(
       img.naturalWidth,
       img.naturalHeight,
       POSTER_WIDTH,
       POSTER_HEIGHT,
-      zoom,
-      anchorY
+      1,
+      0.5
     );
     ctx.drawImage(
       img,
@@ -207,84 +212,108 @@ export async function renderMixPosterCanvas(
       POSTER_HEIGHT
     );
 
-    // Light cobalt color grade + vertical gradient scrim keeping top typography crisp
-    ctx.fillStyle = 'rgba(34, 54, 232, 0.52)';
+    // Cobalt darkroom wash + multi-stop gradient scrim for AA editorial contrast
+    ctx.fillStyle = 'rgba(34, 54, 232, 0.44)';
     ctx.fillRect(0, 0, POSTER_WIDTH, POSTER_HEIGHT);
 
     const scrim = ctx.createLinearGradient(0, 0, 0, POSTER_HEIGHT);
-    scrim.addColorStop(0, 'rgba(14, 26, 128, 0.72)');
-    scrim.addColorStop(0.42, 'rgba(34, 54, 232, 0.42)');
-    scrim.addColorStop(1, 'rgba(14, 26, 128, 0.88)');
+    scrim.addColorStop(0, 'rgba(14, 26, 128, 0.78)');
+    scrim.addColorStop(0.38, 'rgba(14, 26, 128, 0.46)');
+    scrim.addColorStop(0.75, 'rgba(14, 26, 128, 0.86)');
+    scrim.addColorStop(1, 'rgba(14, 26, 128, 0.94)');
     ctx.fillStyle = scrim;
     ctx.fillRect(0, 0, POSTER_WIDTH, POSTER_HEIGHT);
   }
 
-  const padX = 72;
+  // Archival inset print border
+  ctx.strokeStyle = 'rgba(245, 240, 230, 0.28)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(36, 36, POSTER_WIDTH - 72, POSTER_HEIGHT - 72);
 
-  // Top Header Row: "Rain Radio" + mood badge
+  const padX = 76;
+
+  // Top Header Row: "Rain Radio Monsoon বর্ষা" + catalog pressing stamp
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#F5F0E6';
-  ctx.font = '700 44px "Bodoni Moda", Georgia, serif';
+  ctx.font = '700 42px "Bodoni Moda", Georgia, serif';
   ctx.fillText('Rain Radio', padX, 108);
   const wordmarkW = ctx.measureText('Rain Radio').width;
 
   ctx.fillStyle = '#EE6A2C';
-  ctx.font = '400 54px "Pinyon Script", cursive';
-  ctx.fillText('Monsoon', padX + wordmarkW + 18, 110);
+  ctx.font = '400 52px "Pinyon Script", cursive';
+  ctx.fillText('Monsoon', padX + wordmarkW + 16, 110);
 
   ctx.fillStyle = '#F5F0E6';
-  ctx.font = '500 22px "JetBrains Mono", monospace';
+  ctx.font = '500 20px "JetBrains Mono", monospace';
   ctx.textAlign = 'right';
-  ctx.fillText(badge, POSTER_WIDTH - padX, 104);
+  const catalogLabel =
+    params.activePreset === 'custom'
+      ? `CUSTOM PRESSING · ${mood.frequencyKc}`
+      : `${badge} · ${mood.frequencyKc}`;
+  ctx.fillText(catalogLabel, POSTER_WIDTH - padX, 104);
   ctx.textAlign = 'left';
 
   // Thin top rule
-  ctx.strokeStyle = 'rgba(245, 240, 230, 0.35)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(245, 240, 230, 0.34)';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(padX, 138);
-  ctx.lineTo(POSTER_WIDTH - padX, 138);
+  ctx.moveTo(padX, 134);
+  ctx.lineTo(POSTER_WIDTH - padX, 134);
   ctx.stroke();
 
-  // Track Name in large Bodoni Moda
-  ctx.fillStyle = '#F5F0E6';
-  ctx.font = '700 84px "Bodoni Moda", Georgia, serif';
+  // Neighborhood & Bengali Tagore line above main release headline
+  ctx.fillStyle = 'rgba(245, 240, 230, 0.84)';
+  ctx.font = '500 20px "JetBrains Mono", monospace';
+  ctx.fillText(`${mood.dhakaPlace.toUpperCase()} — ${mood.timeOfDay.toUpperCase()}`, padX, 184);
+
+  // Track Name in bold Bodoni Moda (prevent 1-word orphans on longer release titles)
+  ctx.fillStyle = '#FFFFFF';
+  const titleFontSize = trackTitle.length > 21 ? 70 : 80;
+  ctx.font = `700 ${titleFontSize}px "Bodoni Moda", Georgia, serif`;
   const titleLines = wrapTextLines(ctx, trackTitle, POSTER_WIDTH - padX * 2, 3);
-  let cursorY = 300;
+  let cursorY = 278;
   for (const line of titleLines) {
     ctx.fillText(line, padX, cursorY);
-    cursorY += 92;
+    cursorY += Math.round(titleFontSize * 1.12);
   }
 
-  // Subtle subtitle in Instrument Serif
-  ctx.fillStyle = 'rgba(245, 240, 230, 0.9)';
+  // Poetic subtitle in Instrument Serif
+  ctx.fillStyle = 'rgba(245, 240, 230, 0.92)';
   ctx.font = '400 32px "Instrument Serif", Georgia, serif';
   const subLines = wrapTextLines(ctx, subtitle, POSTER_WIDTH - padX * 2, 2);
-  let subY = cursorY + 12;
+  let subY = cursorY + 6;
   for (const sLine of subLines) {
     ctx.fillText(sLine, padX, subY);
     subY += 42;
   }
 
-  // Cream Rounded Soundscape Bars Card
+  // Opening Bengali Tagore line in Noto Serif Bengali
+  if (mood.poem.lines[0]) {
+    ctx.fillStyle = '#F5F0E6';
+    ctx.font = '500 28px "Noto Serif Bengali", Georgia, serif';
+    ctx.fillText(mood.poem.lines[0], padX, Math.min(614, subY + 34));
+  }
+
+  // Cream Rounded Mixing Desk Sleeve Card
   const cardX = 64;
   const cardY = 668;
   const cardW = POSTER_WIDTH - cardX * 2;
   const cardH = 540;
 
   ctx.save();
-  ctx.shadowColor = 'rgba(8, 14, 96, 0.42)';
+  ctx.shadowColor = 'rgba(8, 14, 96, 0.44)';
   ctx.shadowBlur = 44;
   ctx.shadowOffsetY = 20;
-  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 36);
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 32);
   ctx.fillStyle = '#F5F0E6';
   ctx.fill();
   ctx.restore();
 
-  // Five Channel Bars inside Cream Card
+  // Five Numbered Channel Bars inside Cream Card
   const innerX = cardX + 52;
   const innerRight = cardX + cardW - 52;
-  const barStartX = cardX + 350;
+  const labelStartX = innerX + 50;
+  const barStartX = cardX + 382;
   const barMaxW = innerRight - barStartX - 88;
   const firstRowY = cardY + 86;
   const rowGap = 92;
@@ -301,23 +330,28 @@ export async function renderMixPosterCanvas(
       ctx.stroke();
     }
 
+    // Channel number (01..05)
+    ctx.fillStyle = bar.accent ? '#EE6A2C' : 'rgba(34, 54, 232, 0.55)';
+    ctx.font = '500 20px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(index + 1).padStart(2, '0'), innerX, rowY + 1);
+
     // Layer label (Instrument Serif)
     ctx.fillStyle = '#0E1A80';
-    ctx.font = '400 34px "Instrument Serif", Georgia, serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(bar.label, innerX, rowY);
+    ctx.font = '400 32px "Instrument Serif", Georgia, serif';
+    ctx.fillText(bar.label, labelStartX, rowY, barStartX - labelStartX - 20);
 
     // Track trough
-    const barH = 12;
+    const barH = 10;
     const barY = rowY - barH / 2;
-    drawRoundedRect(ctx, barStartX, barY, barMaxW, barH, 6);
-    ctx.fillStyle = 'rgba(34, 54, 232, 0.16)';
+    drawRoundedRect(ctx, barStartX, barY, barMaxW, barH, 5);
+    ctx.fillStyle = 'rgba(14, 26, 128, 0.14)';
     ctx.fill();
 
     // Active level fill
     const fillW = Math.max(bar.fillRatio > 0 ? 12 : 0, Math.round(barMaxW * bar.fillRatio));
     if (fillW > 0) {
-      drawRoundedRect(ctx, barStartX, barY, fillW, barH, 6);
+      drawRoundedRect(ctx, barStartX, barY, fillW, barH, 5);
       ctx.fillStyle = bar.accent ? '#EE6A2C' : '#2236E8';
       ctx.fill();
     }
@@ -330,15 +364,15 @@ export async function renderMixPosterCanvas(
     ctx.textAlign = 'left';
   });
 
-  // Bottom Site URL Footer Strip
-  const footerY = 1278;
+  // Bottom Release Colophon Strip
+  const footerY = 1276;
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#F5F0E6';
-  ctx.font = '400 28px "Instrument Serif", Georgia, serif';
-  ctx.fillText('Dhaka monsoon field recordings', padX, footerY);
+  ctx.font = '400 26px "Instrument Serif", Georgia, serif';
+  ctx.fillText('Dhaka monsoon archive — field recordings', padX, footerY);
 
   ctx.textAlign = 'right';
-  ctx.font = '500 22px "JetBrains Mono", monospace';
+  ctx.font = '500 20px "JetBrains Mono", monospace';
   ctx.fillStyle = '#F5F0E6';
   ctx.fillText(params.siteUrl, POSTER_WIDTH - padX, footerY);
   ctx.textAlign = 'left';

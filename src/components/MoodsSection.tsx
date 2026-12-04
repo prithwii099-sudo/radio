@@ -30,6 +30,7 @@ function RainOnGlassOverlay({ active }: { active: boolean }) {
     let rafId: number | null = null;
     let width = 0;
     let height = 0;
+    let isVisible = true;
 
     const droplets: GlassDroplet[] = Array.from({ length: 24 }, () => ({
       x: Math.random(),
@@ -53,7 +54,7 @@ function RainOnGlassOverlay({ active }: { active: boolean }) {
     };
 
     const tick = (now: number) => {
-      if (document.hidden) {
+      if (document.hidden || !isVisible) {
         rafId = null;
         return;
       }
@@ -89,15 +90,46 @@ function RainOnGlassOverlay({ active }: { active: boolean }) {
       rafId = window.requestAnimationFrame(tick);
     };
 
+    const start = () => {
+      if (rafId === null && !document.hidden && isVisible) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const stop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        isVisible = entries.some((e) => e.isIntersecting);
+        if (isVisible) start();
+        else stop();
+      },
+      { threshold: 0.01 }
+    );
+    if (canvas.parentElement) io.observe(canvas.parentElement);
+
     resize();
-    rafId = window.requestAnimationFrame(tick);
+    start();
 
     const ro = new ResizeObserver(resize);
     if (canvas.parentElement) ro.observe(canvas.parentElement);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      stop();
+      io.disconnect();
       ro.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibility);
       ctx.clearRect(0, 0, width, height);
     };
   }, [active]);
@@ -120,7 +152,7 @@ export function MoodsSection({ activeMood, onSelectMood }: MoodsSectionProps) {
   return (
     <section
       id="moods"
-      className="bg-[#F5F0E6] text-[#2236E8] py-16 sm:py-24 px-5 sm:px-8"
+      className="bg-[#F5F0E6] text-[#2236E8] py-14 sm:py-20 px-5 sm:px-8"
     >
       <div className="mx-auto max-w-6xl">
         {/* Heading + Live crossfading track bar */}
@@ -132,26 +164,26 @@ export function MoodsSection({ activeMood, onSelectMood }: MoodsSectionProps) {
                 one monsoon.
               </span>
             </h2>
-            <p className="mt-4 max-w-[60ch] font-serif text-xl sm:text-2xl leading-[1.45] text-[#0E1A80]/85">
+            <p className="mt-3 max-w-[60ch] font-serif text-xl sm:text-2xl leading-[1.45] text-[#0E1A80]/85">
               Choose a mood below to crossfade the rain layers and filter curve in real time.
             </p>
           </div>
 
           {/* Active track indicator (updates in large serif as mood crossfades) */}
           <div className="md:text-right shrink-0">
-            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#EE6A2C]">
-              Active track
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#B8430F]">
+              {selectedPreset.dhakaPlace} · {selectedPreset.frequencyKc}
             </p>
             <p
               data-testid="active-mood-track"
-              className="mt-1 font-serif text-2xl sm:text-3xl text-[#2236E8] transition-opacity duration-500"
+              className="mt-1 font-serif text-2xl sm:text-3xl text-[#2236E8] transition-opacity duration-500 motion-reduce:transition-none"
             >
               {selectedPreset.trackName}
             </p>
           </div>
         </div>
 
-        {/* Three tall rounded cards: natural full-color photos + light cobalt grade + rain-on-glass droplets */}
+        {/* Three organized gallery plates: uncropped landscape artwork + crisp caption block below */}
         <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
           {MOODS.map((mood) => {
             const isSelected = mood.id === activeMood;
@@ -169,57 +201,57 @@ export function MoodsSection({ activeMood, onSelectMood }: MoodsSectionProps) {
                 onBlur={() => setHoveredMood((prev) => (prev === mood.id ? null : prev))}
                 aria-pressed={isSelected}
                 aria-label={`Select ${mood.name} mood — ${mood.trackName}`}
-                className={`reveal-card group relative aspect-[3/4] w-full overflow-hidden rounded-[28px] bg-[#0E1A80] text-left text-[#FFFFFF] transition-colors duration-300 cursor-pointer ${
+                className={`reveal-card group flex h-full w-full flex-col overflow-hidden rounded-[24px] bg-[#FFFFFF] text-left text-[#0E1A80] transition-all duration-300 motion-reduce:transition-none cursor-pointer ${
                   isSelected
-                    ? 'ring-[3px] ring-[#EE6A2C] ring-offset-4 ring-offset-[#F5F0E6]'
-                    : 'ring-1 ring-[#2236E8]/15'
+                    ? 'ring-[2.5px] ring-[#EE6A2C] shadow-[0_18px_42px_rgba(34,54,232,0.14)]'
+                    : 'ring-1 ring-[#2236E8]/15 hover:ring-[#2236E8]/40'
                 }`}
               >
-                {/* Full-bleed natural-color artwork */}
-                <div className={`absolute inset-0 ${mood.photoCropClass ?? ''}`}>
+                {/* Landscape artwork frame (zero text obstructing the painting) */}
+                <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#0E1A80]">
                   <img
                     src={mood.photoSrc}
+                    srcSet={mood.photoSrcSet || undefined}
+                    sizes="(max-width: 767px) 92vw, 380px"
+                    loading="lazy"
+                    decoding="async"
                     alt={mood.photoAlt}
                     referrerPolicy="no-referrer"
                     style={{ objectPosition: mood.photoPosition }}
-                    className="h-full w-full object-cover saturate-[0.95] contrast-[1.04] transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                    className="h-full w-full object-cover saturate-[0.98] contrast-[1.02] transition-transform duration-700 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
                   />
+                  {/* Subtle cobalt glaze */}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-[#2236E8]/[0.06] pointer-events-none"
+                  />
+                  {/* Rain-on-glass droplets sliding down on hover, focus, or active selection */}
+                  <RainOnGlassOverlay active={showGlassRain} />
                 </div>
 
-                {/* Subtle cobalt color grade (preserving natural color) + bottom text legibility scrim */}
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-[#2236E8]/[0.14] pointer-events-none"
-                />
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-t from-[#0E1A80]/92 via-[#0E1A80]/28 to-transparent pointer-events-none"
-                />
+                {/* Clean structured caption tray */}
+                <div className="flex flex-1 flex-col justify-between gap-4 p-5 sm:p-6 md:p-5 lg:p-6 border-t border-[#2236E8]/12">
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2 font-mono text-[11px] md:text-[9.5px] lg:text-[11px] uppercase tracking-[0.12em] md:tracking-[0.06em] lg:tracking-[0.14em]">
+                      <span className="text-[#0E1A80]/78 tabular-nums whitespace-nowrap">
+                        {mood.number} · {mood.dhakaPlace}
+                      </span>
+                      <span
+                        className={`tabular-nums whitespace-nowrap shrink-0 ${
+                          isSelected ? 'text-[#B8430F] font-semibold' : 'text-[#0E1A80]/75'
+                        }`}
+                      >
+                        {mood.frequencyKc}
+                      </span>
+                    </div>
 
-                {/* Rain-on-glass droplets sliding down on hover, focus, or active selection */}
-                <RainOnGlassOverlay active={showGlassRain} />
-
-                {/* Top tag */}
-                <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between p-6 sm:p-7">
-                  <span className="font-mono text-xs font-medium tracking-[0.2em] text-[#F5F0E6] tabular-nums">
-                    {mood.number}
-                  </span>
-                </div>
-
-                {/* Bottom serif mood name + Bengali line + authentic memory line */}
-                <div className="absolute inset-x-0 bottom-0 z-20 p-6 sm:p-7">
-                  <p
-                    lang="bn"
-                    className="font-bengali text-lg sm:text-xl leading-snug text-[#F5F0E6]/90 mb-2"
-                  >
-                    {mood.poem.lines[0]}
-                  </p>
-                  <h3 className="font-serif text-4xl sm:text-5xl leading-none text-[#FFFFFF]">
-                    {mood.name}
-                  </h3>
-                  <p className="mt-2 font-serif text-lg sm:text-xl leading-snug text-[#F5F0E6]/92">
-                    {mood.memoryLine}
-                  </p>
+                    <h3 className="mt-3 font-serif text-3xl sm:text-[2.1rem] leading-tight text-[#2236E8]">
+                      {mood.name}
+                    </h3>
+                    <p className="mt-1.5 font-serif text-lg leading-snug text-[#0E1A80]/85">
+                      {mood.memoryLine}
+                    </p>
+                  </div>
                 </div>
               </button>
             );
